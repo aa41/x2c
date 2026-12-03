@@ -152,7 +152,9 @@ class 隔离系统 task 语义。当前不支持热卸载，升级必须进入�
 - 复用的容器若收到属于其他插件 Activity 的 `onNewIntent`，不会投递给当前 delegate，而是把 slot 固定给当前
   delegate 后，为目标重新分配容器并启动。
 - 插件未安装、Activity 被升级删除或 Window profile 改变时，系统重建容器不再抛异常形成崩溃循环，而是记录
-  `X2cPluginContainer` 错误日志后 `finish()`。宿主仍应在 `Application.onCreate` 同步安装已选定的载荷。
+  `X2cPluginContainer` 错误日志后 `finish()`，用户回到宿主界面。插件加载以服务端配置为准：本次启动的配置
+  返回前不加载（明确超时后按宿主约定的兜底策略处理），加载完成后由宿主界面重新路由，不需要在
+  `Application.onCreate` 无条件同步安装。
 
 Intent 与状态的 ClassLoader：插件 Intent extras、`onActivityResult` 的 data 在投递前绑定插件 ClassLoader；插件
 `onSaveInstanceState` 写入独立的嵌套 Bundle（`dev.x2c.plugin.state.PLUGIN`），恢复时先绑定插件 ClassLoader 再交给
@@ -192,6 +194,12 @@ API 由一张代理表统一管理（`x2c-gradle-plugin/activity-compiler/src/ma
 `overrideActivityTransition/clearOverrideActivityTransition/overridePendingTransition(III)`、postponed/shared-element
 转场、画中画进入与参数、`startActionMode`、`takeKeyEvents`、immersive、lock task、截屏回调和
 `setRecentsScreenshotEnabled`、`requestDragAndDropPermissions`。
+
+返回键：targetSdk 36 的应用在 Android 16+ 设备上默认启用预测性返回，系统不再调用 `onBackPressed()`，
+也不再分发 `KEYCODE_BACK`，原生 Activity 同样如此。页面内有可回退状态（详情、全屏、弹层）时，应在该状态
+期间通过 `getOnBackInvokedDispatcher()` 注册 `OnBackInvokedCallback`（API 33+，已在代理表中重定向到容器），
+退出该状态时注销；同时保留 `onBackPressed()` 兼容旧设备。退出动画写在 `finish()` 重写里，系统返回也会经过它。
+fixture 的 `InternalBack` 是参考实现。
 
 明确拒绝（deny）：`register/unregisterActivityLifecycleCallbacks`（改用 `X2C.registerActivityLifecycleCallbacks`）、
 `getCallingActivity`（系统只知道容器类名）、`getParentActivityIntent/navigateUpTo/shouldUpRecreateTask/onNavigateUp`
@@ -259,8 +267,9 @@ key，先验签 metadata，并在落盘前校验 host/plugin component runtime A
 报告审计，最终 payload digest 同时绑定 module、依赖、transform 和 registry。通过后再把
 payload 流式写入 app 私有目录并校验 SHA-256。动态代码临时文件会在写入任何
 内容前设为只读，以满足 Android 14 动态代码加载要求；安装器持久化每个 pluginId 的最高 versionCode，
-拒绝降级及“相同 versionCode、不同摘要”。生产还应补充证书轮换、吊销、灰度、崩溃回滚索引、磁盘配额、
-下载超时和服务端审计，但回滚不能绕过签名与防降级策略。
+拒绝降级及“相同 versionCode、不同摘要”。灰度、停用和回滚由服务端配置完成：回滚时把已知可用的内容用
+更高的 versionCode 重新签名下发，客户端不做本地崩溃回滚，也不能为回滚放宽防降级检查。下载超时、断点续传、
+磁盘配额和旧版本清理仍需在宿主侧实现。
 
 fixture 内的 private key 只用于可重复测试，不能复制到生产；生产私钥必须留在隔离签名服务/HSM。
 

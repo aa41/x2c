@@ -65,8 +65,12 @@ At minimum verify on a cold process:
   started/bound Service, ordered/
   asynchronous Receiver, and supported Provider path works when used;
 - plugin-to-host, same-plugin, and cross-plugin navigation follows the explicit routing contract;
-- a pending upgrade activates only after process restart and failed activation returns to a
-  last-known-good payload.
+- a pending upgrade activates only after process restart; nothing loads before the server
+  configuration returns (or its explicit timeout policy applies); a server rollback re-signed with a
+  higher `versionCode` installs, while a lower or same-version payload is rejected;
+- Activity API proxy probes: forwarded callbacks the plugin overrides (input, menus, window attach)
+  run, and system back on Android 16+ (targetSdk 36) reaches the plugin's `OnBackInvokedCallback`
+  and `finish()` override.
 
 Capture device serial/model/API, build variant, payload digest, plugin/version/ABI, exact navigation
 path, and relevant crash/log excerpts. Avoid sending input to an unspecified connected device.

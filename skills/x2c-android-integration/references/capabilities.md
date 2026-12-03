@@ -112,7 +112,11 @@ container before creation. Plugin Manifest themes are neither packaged nor consu
 Styles can be registered directly when their resolved structure matches the declared profile.
 
 - Activity: Opaque and Translucent profiles across standard, singleTop, singleTask, and
-  singleInstance; lifecycle/result/new-intent and a documented subset of Activity APIs are bridged.
+  singleInstance. Activity APIs are governed by a proxy table: forwarded callbacks (lifecycle,
+  result, permission, input/key, window attach, multi-window/PiP, menus, `finish()`), APIs that run
+  on the host container (predictive back dispatcher, permission rationale, IntentSender results,
+  show-when-locked, transitions, ...), and explicit denials. Anything outside the table fails the
+  build; see plugin-mode.md "Activity API rules".
 - Service: started and bound service flow plus foreground/self-stop bridges; 8 process-wide slots.
 - BroadcastReceiver: explicit normal/ordered routing, result state, abort state, and `goAsync`.
 - ContentProvider: virtual authority with supported CRUD, call, batch, observer, and file routes;

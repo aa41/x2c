@@ -53,6 +53,41 @@ is a DEX JAR without Android resources, assets, JNI, or Manifest components.
    Android `R`, generated `R2`, `X2cLayouts`, or `X2cModule`. The compiler rejects resource-table,
    styleable, and dynamic resource APIs in plugin bytecode.
 
+## Activity API rules
+
+A plugin Activity is a delegate that the framework never attaches; the host container is the real
+Activity. Every `android.app.Activity` API is classified by the compiler's proxy table
+(`activity-compiler/src/main/resources/dev/x2c/plugin/compiler/plugin-activity-api.txt`):
+
+- callback: the container forwards the framework call. Override normally and call `super`.
+  Lifecycle, `onActivityResult`, `onRequestPermissionsResult`, `onConfigurationChanged`,
+  `onBackPressed`, `finish()`, `dispatchTouchEvent`/`onTouchEvent`, `dispatchKeyEvent`/`onKeyDown`/
+  `onKeyUp`/`onKeyLongPress`, `onAttachedToWindow`/`onDetachedFromWindow`, multi-window/PiP/top-resumed
+  changes, options and context menu callbacks.
+- delegate: `PluginActivity` implements it on the container (Window, content, findViewById,
+  Intent, start/finish variants, task, orientation, title, theme). Overridable; the framework does not
+  call it on the delegate.
+- redirect: the call site runs on the container. Do not override. Includes
+  `getOnBackInvokedDispatcher`, `shouldShowRequestPermissionRationale`, `hasWindowFocus`,
+  `isInMultiWindowMode`, `getCallingPackage`, `getReferrer`, `startIntentSender(ForResult)`,
+  `createPendingResult`, `setShowWhenLocked`, `setTaskDescription`, `reportFullyDrawn`, ActionBar,
+  menu open/invalidate, `overrideActivityTransition`, shared-element transitions, PiP, action mode.
+- deny / unlisted: build failure. Notable denials: Activity-level lifecycle callback registration
+  (use `X2C.registerActivityLifecycleCallbacks`), `getCallingActivity`, manifest-parent up navigation,
+  `startActivityIfNeeded`, framework Fragment/Loader managers, non-configuration instances.
+
+Calls through a plugin-typed receiver or `super` fail the build when unsupported. Calls through an
+`android.app.Activity`-typed parameter in helpers get a runtime guard that throws
+`UnsupportedOperationException` for a plugin delegate. When running an API on the host container is
+genuinely correct, call `getContainerActivity().api(...)` explicitly. Pass `getContainerActivity()`,
+not the delegate, to third-party SDKs that need the real framework Activity.
+
+Back handling: apps targeting Android 16 do not receive `onBackPressed()` or `KEYCODE_BACK` on
+Android 16+ devices (native Activities included). Screens with internal back state must register an
+`OnBackInvokedCallback` via `getOnBackInvokedDispatcher()` (API 33+) only while that state is active,
+and keep `onBackPressed()` for older devices. Exit animations belong in a `finish()` override, which
+also runs for system back.
+
 ## Resources and images
 
 - Plugin-declared supported values/drawables are plugin-first. A supported value/drawable name not
@@ -95,7 +130,9 @@ is a DEX JAR without Android resources, assets, JNI, or Manifest components.
    Floating, NoDisplay, ActionBar, and qualifier variants that change profile fail closed. New
    host styles may inherit `X2cPluginContainer.Opaque` or `X2cPluginContainer.Translucent`.
    Install the image loader before plugin UI requests images.
-3. Verify the signed descriptor and payload with `SignedPluginInstaller` before creating the
+3. Load plugins only after the server configuration for this launch names them (see
+   security-and-operations.md); never load before it returns unless its explicit-timeout policy
+   applies. Verify the signed descriptor and payload with `SignedPluginInstaller` before creating the
    `PluginClassLoader`. Production private keys belong in an external publisher/CI signer; the APK
    pins public keys only.
 4. Use one independent `PluginClassLoader` per physical payload. Load a known plugin entry, install
@@ -126,6 +163,10 @@ PluginActivityManager.startActivity(
         "com.example.feature.HomeActivity");
 ```
 
+Run this after the server configuration returns, from a host-controlled point rather than
+unconditionally in `Application.onCreate`. A framework-restored plugin container whose plugin is not
+loaded yet finishes itself; route the user from host UI once loading completes.
+
 Own and close the three delivery streams at the host boundary. The fixed entry class name and
 expected component set belong to the signed server catalog/host compatibility contract; loading an
 arbitrary class name from untrusted metadata is not a safe discovery mechanism.
@@ -139,8 +180,9 @@ arbitrary class name from untrusted metadata is not a safe discovery mechanism.
 - Receivers are explicit/non-exported routes. Ordered state and `goAsync()` are bridged.
 - Providers use virtual authorities and a supported ContentResolver subset. Unsupported caller
   identity and ProviderClient APIs fail the build.
-- Hot unload/replacement is not supported. Download and verify an upgrade, mark it pending, and
-  activate it in a new application process.
+- Hot unload/replacement is not supported. Download and verify the server-selected version, mark it
+  pending, and activate it in a new application process. Rollback is a server action that re-signs
+  known-good bytes under a higher `versionCode`.
 - AndroidX/AppCompat/FragmentActivity/Material inheritance is currently outside the phase-one
   component transform and must fail closed.
 

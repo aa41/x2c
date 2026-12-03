@@ -64,8 +64,9 @@ project. It defines the modules, artifacts, DSL, ownership, and runtime API shar
    ```
 
 7. If a host exists, build the host and perform focused runtime checks. Plugin mode must cover
-   signature rejection, cold-process install, class ownership, module registration, component
-   routing, host fallback resources, `themeKey` resolution, and process-restart upgrade behavior.
+   signature rejection, server-configured install, class ownership, module registration, component
+   routing, host fallback resources, `themeKey` resolution, Activity proxy callbacks/back handling,
+   and process-restart upgrade behavior.
    Normal mode must cover Manifest/resource merge, Activity-level theme precedence,
    configuration behavior, and native component creation.
 8. Re-run preflight after changes. Summarize what changed, commands and observable results,
@@ -97,6 +98,14 @@ project. It defines the modules, artifacts, DSL, ownership, and runtime API shar
   theme table and declare their fixed `OPAQUE`/`TRANSLUCENT` structure with `windowProfile`.
   The resolved host Style must match that profile; a plugin Manifest component/theme declaration
   is invalid and must never be used as fallback.
+- Plugin Activities may only call or override Activity APIs listed in the compiler's proxy table
+  (references/plugin-mode.md "Activity API rules"). Never silence a proxy-table build failure with
+  reflection; use a supported API, `getContainerActivity()` where container semantics are correct,
+  or extend the table together with runtime support and an ABI bump. Screens with internal back state
+  need `OnBackInvokedCallback` for Android 16+ in addition to `onBackPressed()`.
+- Plugin loading is server-authoritative: do not load before the launch configuration returns
+  (or its explicit timeout policy applies), and treat rollback/disable as server actions. Rollback
+  re-signs known-good bytes with a higher `versionCode`; never weaken downgrade checks.
 - Plugin bitmap upload is an external CI step. The build only consumes an immutable HTTPS/SHA-256
   asset lock. Never read upload credentials or perform network uploads as part of Gradle codegen.
 - Synthetic `R2.id` values are View IDs, not `resources.arsc` entries. They support View identity,

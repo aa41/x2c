@@ -752,7 +752,8 @@ bash ./scripts/verify-plugin-showcases.sh
 
 - descriptor 增加 host/facade API 版本范围并在客户端二次校验；
 - 自动生成或审计插件对宿主 facade 的依赖和 R8 keep rules；
-- 签名公钥轮换、吊销、灰度、kill switch 和崩溃回滚索引；
+- 宿主侧插件包管理：按服务端配置加载、下载超时/断点续传/磁盘配额/旧版本清理；灰度、kill switch 与回滚
+  由服务端配置完成（回滚以更高 versionCode 重新签名）；
 - 完成进程死亡/冷恢复协议；
 - 扩展真机/API/OEM/R8 矩阵。
 

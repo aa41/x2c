@@ -68,22 +68,29 @@ Third-party SDKs that cast `getApplicationContext()`, require a real Activity id
 class-name checks may need a host-side adapter. Initialization timing alone does not solve those
 identity differences.
 
-## Updates and rollback
+## Server-authoritative delivery, updates and rollback
 
-The current component runtime deliberately rejects hot unload and in-process replacement. Framework
-tokens, bound services, pending broadcasts, and provider calls make partial teardown unprovable.
+The server configuration is the single source of truth for which plugin IDs and versions a host
+version may run. The backend enforces the host-version range; the client does not second-guess it
+and does not implement its own crash-loop rollback.
 
-Use an A/B payload store:
+- Do not load a plugin before the server configuration for this launch has returned. Until then,
+  plugin entry points are unavailable (show loading or host fallback UI). Only after the request's
+  explicit timeout may the host apply its documented fallback, such as a locally installed version
+  that the server previously confirmed for this host version, or no plugin at all.
+- Install only what the configuration names: verify signature, digest, ABI and monotonic version,
+  then activate in a fresh process. The runtime rejects hot unload and in-process replacement
+  because framework tokens, bound services, pending broadcasts and provider calls make partial
+  teardown unprovable.
+- Rollback and kill switch are server actions driven by crash monitoring attributed to
+  `pluginId`/`versionCode`. To roll back, re-sign the known-good payload under a new, higher
+  `versionCode`; the installer rejects downgrades and same-version content changes by design. To
+  disable, remove the plugin from the configuration.
+- Framework-restored plugin containers (Recents, process death) whose plugin is not loaded yet are
+  finished with an `X2cPluginContainer` log instead of crash-looping; users return to host UI.
 
-- verify into an inactive slot;
-- record the last-known-good descriptor and activation state;
-- activate only on a controlled fresh process;
-- mark startup/health success after the plugin reaches a meaningful checkpoint;
-- on crash-loop or health timeout, start another fresh process with the last-known-good slot;
-- retain enough signed metadata for forensic and downgrade-policy decisions.
-
-Do not delete the only known-good artifact during installation. Never “fix” a failed upgrade by
-lowering the local version check or accepting the same version code with new bytes.
+Never “fix” a failed upgrade by lowering the local version check or accepting the same version code
+with new bytes.
 
 ## Store and policy considerations
 
