@@ -66,8 +66,9 @@ done
 
 find_gradle() {
     local task_version=$1
-    find "$task_gradle_cache/wrapper/dists/gradle-$task_version" \
-        -type f -path '*/bin/gradle' -print 2>/dev/null | sort | head -1
+    # A missing distribution must reach the explicit check below instead of exiting via pipefail.
+    { find "$task_gradle_cache/wrapper/dists/gradle-$task_version" \
+        -type f -path '*/bin/gradle' -print 2>/dev/null || true; } | sort | head -1
 }
 
 task_gradle54=$(find_gradle '5.4.1-all')
