@@ -98,7 +98,7 @@ favorite() {
     echo "Cannot find favorite control" >&2; exit 1
 }
 
-echo "[1/3] Capability laboratory"
+echo "[1/4] Capability laboratory"
 tap "全能力实验室"
 tap "06 · Application / ClassLoader / ID 隔离"
 expect "PASS · 真实宿主 Application"
@@ -150,7 +150,7 @@ tap "运行 CRUD / call / batch / observer / file"
 expect "Provider CRUD/call/batch/file=PASS"
 home
 
-echo "[2/3] Plugin video community"
+echo "[2/4] Plugin video community"
 tap "哔哩哔哩风格首页"
 tap "刚升空就坠毁，一字之差竟是机毁人亡，上海莘庄空难真相"
 expect "本地 8 秒音视频样片"
@@ -160,11 +160,22 @@ favorite
 expect "✓ 收藏"
 home
 
-echo "[3/3] Normal API workbench"
+echo "[3/4] Normal API workbench"
 tap "X2C API 工作台"
 expect "PASS · host native merge"
 if nodes | rg -q 'FAIL ·'; then echo "Normal API assertion failed" >&2; exit 1; fi
 tap "关闭"
 tap "点击 +1（旋转/重建后保留）"
 expect "点击次数：1"
-echo "Three-demo device smoke passed"
+
+echo "[4/4] LayoutInflater differential"
+# The same layouts inflated by Android's LayoutInflater and by X2C-generated code must match.
+"$task_adb" logcat -c
+"$task_adb" shell am start -W -n "$task_package/dev.x2c.fixture.inflaterdiff.InflaterDiffActivity" >/dev/null
+if ! nodes | rg -q 'INFLATER DIFF PASS'; then
+    echo "LayoutInflater differential failed:" >&2
+    "$task_adb" logcat -d -s X2cInflaterDiff:* >&2 || true
+    exit 1
+fi
+nodes | sed -nE 's/.*text="(INFLATER DIFF PASS[^"]*)".*/\1/p' | head -1
+echo "Three-demo device smoke and inflater differential passed"

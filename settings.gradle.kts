@@ -34,4 +34,5 @@ include(
     ":fixtures:producer-secondary",
     ":fixtures:consumer",
     ":fixtures:normal-library",
+    ":fixtures:inflater-diff",
 )

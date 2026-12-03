@@ -23,6 +23,7 @@ plugins {
 
 dependencies {
     implementation(project(":fixtures:normal-library"))
+    implementation(project(":fixtures:inflater-diff"))
     implementation(project(":fixtures:business-base"))
     implementation(project(":x2c-runtime"))
     implementation(project(":x2c-plugin-runtime"))

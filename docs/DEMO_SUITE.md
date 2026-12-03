@@ -2,6 +2,11 @@
 
 构建：`./gradlew :fixtures:consumer:assembleDebug`。唯一 APK 位于 `fixtures/consumer/build/outputs/apk/debug/consumer-debug.apk`。
 
+同一 APK 还包含 `LayoutInflater` 差分测试页（`fixtures/inflater-diff`）：
+`adb shell am start -n dev.x2c.fixture.consumer/dev.x2c.fixture.inflaterdiff.InflaterDiffActivity`。它把插件
+fixture 的全部 framework 布局分别用系统 `LayoutInflater` 和 X2C 生成代码 inflate 并逐节点比较，首行显示
+`INFLATER DIFF PASS/FAIL`，差异明细写入 logcat `X2cInflaterDiff`。
+
 仅切换第三个 Demo 的 XML2Java：构建时追加 `-Px2c.normal.enable=true`；省略或设为 false 使用系统资源。两个动态插件的生成模式不受该参数影响。
 
 API 工作台区分两种 inflate 契约：系统路径和生成路径都会根据显式父容器创建对应 LayoutParams，保留根

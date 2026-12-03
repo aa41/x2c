@@ -23,5 +23,6 @@ tasks.register("verifyX2c") {
         ":fixtures:business-base:assembleRelease",
         ":fixtures:consumer:assembleRelease",
         ":fixtures:normal-library:assembleRelease",
+        ":fixtures:inflater-diff:assembleRelease",
     )
 }

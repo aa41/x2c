@@ -734,19 +734,29 @@ AGP 9.x 尚未纳入承诺。
 bash ./scripts/verify-plugin-showcases.sh
 ```
 
-当前自动化覆盖：
+JVM 单元测试统一为 JUnit 4（各模块 `test` 及 `lifecycleTest`、`runtimeCoreTest`、`activityApiPolicyTest`），
+`verify.sh` 通过 `scripts/junit-summary.py` 汇总 JUnit XML，任一用例失败或没有用例运行即失败。当前 129 个用例：
 
-- 51 项 resource compiler self-test；
-- synthetic R2、normal host ID、多个 layout；
-- View/ViewGroup/LayoutParams/custom view contract；
-- values/color/shape/selector/composite drawable；
-- bitmap lock、CDN metadata 和 normal local drawable；
-- Activity 基类转换、Java 8 匿名/局部类结构闭包、compileOnly 最小闭包、host fallback；
-- 组件 direct registry、slot 上限和不安全 API 拒绝；
-- descriptor 签名 canonical bytes、loader 和 runtime core；
-- class-only JAR、DEX-only JAR、consumer APK、normal AAR；
-- configuration cache 与 Android Studio generated source model；
-- 真机四种 launchMode、Activity Result、Service、Receiver、Provider 和跨插件导航。
+| 套件 | 用例 | 覆盖 |
+|---|---:|---|
+| `ResourceCompilerSelfTest` | 60 | 解析、AAPT2 文本规则、R2/host ID、多 layout、View/LayoutParams/custom view、values/drawable、bitmap lock、fail-closed |
+| `ActivityJarTransformerSelfTest` | 16 | 组件基类转换、final API bridge、方法引用、Activity API 代理表、依赖闭包、direct registry |
+| `DesugaringBoundaryVerifierSelfTest` | 11 | 宿主接口 default/static/lambda/super 调用的脱糖边界 |
+| `PluginRepositorySelfTest` | 10 | 下发：配置门禁、续传、篡改、超时、降级/签名/ABI、配额、清理、兜底（本地 HTTP 服务端） |
+| `ActivityLifecycleRegistryTest` / `X2cImagesTest` | 12 / 7 | 生命周期回调身份与顺序（API 21/28/29/35）、图片请求生命周期（Android doubles） |
+| `PluginSlotAllocatorTest` / `ActivityApiPolicyTest` | 8 / 1 | slot 分配与进程死亡恢复；代理表与 runtime、compileSdk 一致性 |
+| `PluginHostConfigTest` / `PluginDescriptorSelfTest` | 3 / 1 | 主题表契约；descriptor canonical bytes 与签名 |
+
+构建与设备验证：
+
+- class-only JAR、DEX-only JAR、consumer APK、normal AAR；configuration cache 与 Android Studio
+  generated source model；AGP 3.5.x–8.x 代表矩阵（`verify-agp-compatibility.sh`，需要对应 Gradle 发行版）；
+- **LayoutInflater 差分**：`fixtures/inflater-diff` 以普通模式编译插件 fixture 的全部 framework 布局，
+  设备上分别用系统 `LayoutInflater` 与 X2C 生成代码在相同父容器中 inflate、measure、layout，逐节点比较
+  类型、通用 View 属性、LayoutParams、TextView/ImageView/CompoundButton/ProgressBar/LinearLayout 等控件
+  状态以及布局后的位置尺寸；`verify-plugin-showcases.sh` 第 4 步断言 `INFLATER DIFF PASS`；
+- 真机四种 launchMode、Activity Result、Service、Receiver、Provider、跨插件导航、Activity API 代理
+  回调与 `finish()` 路由。
 
 ## 16. 生产化路线图
 
