@@ -30,7 +30,8 @@ public final class HostApplication extends Application {
                                     R.style.HostPluginTranslucent)
                             .build());
             X2cImages.setLoader(new VerifiedHttpImageLoader());
-            DynamicLibraryLoader.install(this);
+            // Server-driven delivery: plugins become loadable once the configuration result arrives.
+            DynamicLibraryLoader.start(this);
         } catch (Throwable error) {
             pluginFailure = error;
             Log.e(TAG, "Dynamic plugin installation failed", error);

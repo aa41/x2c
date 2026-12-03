@@ -1,17 +1,18 @@
 package dev.x2c.fixture.consumer;
 
+import android.app.Application;
 import android.content.Context;
+import android.util.Log;
 import android.graphics.drawable.Drawable;
 import android.util.Base64;
 import dev.x2c.fixture.businessbase.BusinessBaseActivity;
 import dev.x2c.fixture.businessbase.analytics.BusinessLifecycleAnalytics;
 import dev.x2c.plugin.api.PluginComponentRegistry;
 import dev.x2c.plugin.base.BasePluginActivity;
-import dev.x2c.plugin.loader.PluginDescriptor;
-import dev.x2c.plugin.loader.PluginPackage;
-import dev.x2c.plugin.loader.SignedPluginInstaller;
+import dev.x2c.plugin.loader.PluginRepository;
+import dev.x2c.plugin.loader.PluginSpec;
 import dev.x2c.plugin.runtime.PluginActivity;
-import dev.x2c.plugin.runtime.PluginComponentManager;
+import dev.x2c.plugin.runtime.X2cPluginManager;
 import dev.x2c.runtime.ImageAsset;
 import dev.x2c.runtime.PluginClassLoader;
 import dev.x2c.runtime.X2C;
@@ -26,8 +27,14 @@ import java.lang.reflect.Method;
 import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.spec.X509EncodedKeySpec;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
-/** Installs two signed APK assets and owns one independent DexClassLoader per showcase. */
+/**
+ * Delivers two signed payloads through {@link X2cPluginManager} (one independent ClassLoader per
+ * showcase) and verifies the host/plugin boundaries once they are loaded.
+ */
 public final class DynamicLibraryLoader {
     public static final String LAYOUT_PLUGIN_ID = "dev.x2c.fixture.layout-showcase";
     public static final String COMPONENT_PLUGIN_ID = "dev.x2c.fixture.component-showcase";
@@ -51,6 +58,12 @@ public final class DynamicLibraryLoader {
     private static final String TEST_PUBLISHER_KEY =
             "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtcn/eRfArbBdgtZTDv62baewjQ4G2CPD5kddvWx5ILcePvYDOLtqVG7izThmhLmDeBLZTLtWzGQvgzKCqj8hXFQpO02BmxMeEsjHA2eoQDsOCkHyOo714XDDaxsP4esAYxZ3+4YDBs/r2UVyftdnpenf2MFay2gcOc2JHzBjluazwWYQhE7xlkbX7HdDjfjDiIoP2gelfI7/91FLNvMowaCIoLaJrgkJkKorldReB/uONuFofbqPrq5dRBlh5Ut5Q2KwDottb/pfRr8L+NXXmjz2d3Uq+Hl0HGQli4N+O3QvJyGa1vtsgJmO+vKAqkylII7YmbK+L2fE0sgwTR0oiQIDAQAB";
 
+    /** Plugin availability for host UI; starts SYNCING until the configuration result arrives. */
+    public enum State { SYNCING, READY, FAILED }
+
+    private static volatile State state = State.SYNCING;
+    private static volatile Throwable failure;
+    private static final List<Runnable> LISTENERS = new CopyOnWriteArrayList<Runnable>();
     private static volatile PluginClassLoader layoutClassLoader;
     private static volatile PluginClassLoader componentClassLoader;
     private static volatile File installedLayoutPayload;
@@ -58,21 +71,65 @@ public final class DynamicLibraryLoader {
     private static volatile String installedLayoutDigest;
     private static volatile String installedComponentDigest;
     private static volatile String resourceResolutionSummary;
+    private static volatile String deliverySummary = "";
 
     private DynamicLibraryLoader() {}
 
-    public static synchronized void install(Context context) throws Exception {
-        if (layoutClassLoader != null) {
-            return;
+    public static State state() {
+        return state;
+    }
+
+    public static Throwable failure() {
+        return failure;
+    }
+
+    /** Runs on the main thread whenever {@link #state()} changes. */
+    public static void addListener(Runnable listener) {
+        LISTENERS.add(listener);
+    }
+
+    public static void removeListener(Runnable listener) {
+        LISTENERS.remove(listener);
+    }
+
+    /**
+     * Starts server-driven delivery from {@code Application.onCreate}. The fixture's "server
+     * configuration" is the signed descriptor/signature pair bundled per payload; a real host parses
+     * its own configuration response into {@link PluginSpec}s instead.
+     */
+    public static void start(final Application application) throws Exception {
+        final X2cPluginManager manager = X2cPluginManager.initialize(application,
+                PluginRepository.Config.builder(
+                                publisherKey(), X2cPluginManager.hostVersionCode(application))
+                        .downloader(new AssetPluginDownloader(application.getAssets()))
+                        .build());
+        List<PluginSpec> configuration = Arrays.asList(
+                assetSpec(application, LAYOUT_PLUGIN_ID, LAYOUT_PAYLOAD_ASSET,
+                        LAYOUT_DESCRIPTOR_ASSET, LAYOUT_SIGNATURE_ASSET, LAYOUT_ENTRY_CLASS),
+                assetSpec(application, COMPONENT_PLUGIN_ID, COMPONENT_PAYLOAD_ASSET,
+                        COMPONENT_DESCRIPTOR_ASSET, COMPONENT_SIGNATURE_ASSET,
+                        COMPONENT_ENTRY_CLASS));
+        manager.applyConfig(configuration, result -> {
+            try {
+                complete(application, manager, result);
+                state = State.READY;
+            } catch (Throwable error) {
+                failure = error;
+                state = State.FAILED;
+                Log.e("X2cFixture", "Dynamic plugin installation failed", error);
+            }
+            for (Runnable listener : LISTENERS) listener.run();
+        });
+    }
+
+    private static void complete(
+            Context appContext, X2cPluginManager manager, PluginRepository.SyncResult result)
+            throws Exception {
+        if (!result.isReady(LAYOUT_PLUGIN_ID) || !result.isReady(COMPONENT_PLUGIN_ID)) {
+            throw new IllegalStateException("Plugin configuration failed: " + result);
         }
-        Context appContext = context.getApplicationContext();
-        if (appContext == null) {
-            appContext = context;
-        }
-        InstalledPlugin layout = preparePayload(
-                appContext, LAYOUT_PLUGIN_ID, LAYOUT_PAYLOAD_ASSET,
-                LAYOUT_DESCRIPTOR_ASSET, LAYOUT_SIGNATURE_ASSET);
-        PluginClassLoader layoutLoader = layout.loader;
+        X2cPluginManager.LoadedPlugin layout = manager.load(LAYOUT_PLUGIN_ID);
+        PluginClassLoader layoutLoader = layout.classLoader;
         verifySharedRuntime(layoutLoader);
 
         Class<?> entry = layoutLoader.loadClass(LAYOUT_ENTRY_CLASS);
@@ -80,15 +137,14 @@ public final class DynamicLibraryLoader {
         if (!LAYOUT_ACTIVITY_CLASS.equals(declaredActivity)) {
             throw new IllegalStateException("Unexpected plugin Activity contract: " + declaredActivity);
         }
-        PluginComponentRegistry layoutRegistry =
-                PluginComponentManager.loadAndInstall(appContext, layoutLoader);
+        PluginComponentRegistry layoutRegistry = layout.registry;
         if (!LAYOUT_PLUGIN_ID.equals(layoutRegistry.pluginId())
                 || !layoutRegistry.contains(LAYOUT_ACTIVITY_CLASS)) {
             throw new IllegalStateException("Layout showcase component registry is invalid");
         }
-        X2cResources resources = X2C.loadModule(appContext, entry);
+        X2cResources resources = layout.resources;
         X2cResources resourcesFromAnchor = X2C.resources(entry);
-        if (!resources.hasResource("content", "layout")
+        if (resources == null || !resources.hasResource("content", "layout")
                 || !resourcesFromAnchor.hasResource("framework_matrix", "layout")) {
             throw new IllegalStateException("Plugin module was not registered against its ClassLoader");
         }
@@ -96,16 +152,10 @@ public final class DynamicLibraryLoader {
 
         // Load a second physical DEX JAR through a second ClassLoader after the first module has
         // registered. Both resource handles must remain independently addressable.
-        InstalledPlugin component = preparePayload(
-                appContext,
-                COMPONENT_PLUGIN_ID,
-                COMPONENT_PAYLOAD_ASSET,
-                COMPONENT_DESCRIPTOR_ASSET,
-                COMPONENT_SIGNATURE_ASSET);
-        verifySharedRuntime(component.loader);
-        Class<?> componentEntry = component.loader.loadClass(COMPONENT_ENTRY_CLASS);
-        PluginComponentRegistry componentRegistry =
-                PluginComponentManager.loadAndInstall(appContext, component.loader);
+        X2cPluginManager.LoadedPlugin component = manager.load(COMPONENT_PLUGIN_ID);
+        verifySharedRuntime(component.classLoader);
+        Class<?> componentEntry = component.classLoader.loadClass(COMPONENT_ENTRY_CLASS);
+        PluginComponentRegistry componentRegistry = component.registry;
         if (!COMPONENT_PLUGIN_ID.equals(componentRegistry.pluginId())
                 || !componentRegistry.contains(COMPONENT_ACTIVITY_CLASS)
                 || !componentRegistry.contains(
@@ -124,9 +174,10 @@ public final class DynamicLibraryLoader {
                         "dev.x2c.fixture.secondary.ComponentProbeProvider")) {
             throw new IllegalStateException("Component showcase registry is incomplete");
         }
-        X2cResources componentResources = X2C.loadModule(appContext, componentEntry);
+        X2cResources componentResources = component.resources;
         X2cResources componentFromAnchor = X2C.resources(componentEntry);
-        if (!componentResources.hasResource("component_showcase_activity", "layout")
+        if (componentResources == null
+                || !componentResources.hasResource("component_showcase_activity", "layout")
                 || !componentFromAnchor.hasResource("launch_mode_activity", "layout")
                 || !"Component Showcase Plugin".equals(
                         invokeString(componentEntry, "libraryName"))) {
@@ -137,14 +188,15 @@ public final class DynamicLibraryLoader {
                 || componentResources.findIdentifier("content", "layout") != 0) {
             throw new IllegalStateException("Loading the second JAR replaced the first X2C module");
         }
-        verifyBusinessBaseClosure(layoutLoader, component.loader);
+        verifyBusinessBaseClosure(layoutLoader, component.classLoader);
 
-        installedLayoutPayload = layout.payload;
-        installedLayoutDigest = layout.digest;
-        installedComponentPayload = component.payload;
-        installedComponentDigest = component.digest;
+        installedLayoutPayload = layout.payloadFile;
+        installedLayoutDigest = layout.sha256;
+        installedComponentPayload = component.payloadFile;
+        installedComponentDigest = component.sha256;
         layoutClassLoader = layoutLoader;
-        componentClassLoader = component.loader;
+        componentClassLoader = component.classLoader;
+        deliverySummary = "delivery=X2cPluginManager · " + result;
     }
 
     public static String installationSummary() {
@@ -162,7 +214,8 @@ public final class DynamicLibraryLoader {
                 + "\ncomponent.loader=" + component.getClass().getName()
                 + "\ncomponent.payload=" + componentPayload.getAbsolutePath()
                 + "\ncomponent.sha256=" + installedComponentDigest
-                + "\n" + resourceResolutionSummary;
+                + "\n" + resourceResolutionSummary
+                + "\n" + deliverySummary;
     }
 
     private static String verifyPluginFirstResources(
@@ -293,29 +346,29 @@ public final class DynamicLibraryLoader {
         }
     }
 
-    private static InstalledPlugin preparePayload(
+    /** Builds the spec a real host would parse from its server configuration response. */
+    private static PluginSpec assetSpec(
             Context context,
             String expectedPluginId,
             String payloadAsset,
             String descriptorAsset,
-            String signatureAsset) throws Exception {
-        PluginDescriptor descriptor;
+            String signatureAsset,
+            String entryClass) throws Exception {
+        byte[] descriptor;
         byte[] signature;
         try (InputStream descriptorInput = context.getAssets().open(descriptorAsset);
              InputStream signatureInput = context.getAssets().open(signatureAsset)) {
-            descriptor = PluginDescriptor.parse(descriptorInput);
+            descriptor = readFully(descriptorInput);
             signature = readFully(signatureInput);
         }
-        if (!expectedPluginId.equals(descriptor.pluginId)) {
-            throw new IOException("Unexpected signed plugin ID: " + descriptor.pluginId);
+        PluginSpec spec = PluginSpec.builder(
+                        descriptor, signature, AssetPluginDownloader.SCHEME + payloadAsset)
+                .entryClassName(entryClass)
+                .build();
+        if (!expectedPluginId.equals(spec.pluginId)) {
+            throw new IOException("Unexpected signed plugin ID: " + spec.pluginId);
         }
-        PluginPackage installed;
-        try (InputStream payloadInput = context.getAssets().open(payloadAsset)) {
-            installed = SignedPluginInstaller.install(
-                    context, descriptor, payloadInput, signature, publisherKey());
-        }
-        PluginClassLoader loader = SignedPluginInstaller.createClassLoader(context, installed);
-        return new InstalledPlugin(loader, installed.dexFile, installed.sha256);
+        return spec;
     }
 
     private static PublicKey publisherKey() throws Exception {
@@ -331,17 +384,5 @@ public final class DynamicLibraryLoader {
             output.write(buffer, 0, count);
         }
         return output.toByteArray();
-    }
-
-    private static final class InstalledPlugin {
-        final PluginClassLoader loader;
-        final File payload;
-        final String digest;
-
-        InstalledPlugin(PluginClassLoader loader, File payload, String digest) {
-            this.loader = loader;
-            this.payload = payload;
-            this.digest = digest;
-        }
     }
 }

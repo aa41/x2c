@@ -39,6 +39,12 @@ public abstract class PluginContainerActivity extends Activity
             // here would crash again on every restore. Close the stale container instead.
             Log.e(TAG, "Cannot restore plugin Activity; finishing " + getClass().getName(),
                     unavailable);
+            dev.x2c.runtime.X2cMonitor.report(dev.x2c.runtime.X2cEvent
+                    .builder("x2c.plugin.container.restore")
+                    .failure(dev.x2c.runtime.X2cEvent.ErrorCodes.CONTAINER_RESTORE_FAILED,
+                            unavailable)
+                    .plugin(PluginActivityManager.pluginIdOrNull(getIntent()), 0L)
+                    .attribute("container", getClass().getName()));
             super.onCreate(null);
             finish();
             return;

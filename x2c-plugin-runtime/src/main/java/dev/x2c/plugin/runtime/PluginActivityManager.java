@@ -114,6 +114,15 @@ public final class PluginActivityManager {
         return activities.clone();
     }
 
+    /** Plugin ID carried by a container Intent, for diagnostics only. */
+    static String pluginIdOrNull(Intent containerIntent) {
+        try {
+            return containerIntent == null ? null : containerIntent.getStringExtra(EXTRA_PLUGIN_ID);
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
+    }
+
     static void uninstallActivities(String pluginId) {
         requireText(pluginId, "pluginId");
         synchronized (LOCK) {

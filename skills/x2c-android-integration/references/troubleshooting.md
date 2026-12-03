@@ -127,6 +127,25 @@ singleInstance slot ownership is persisted so dormant tasks are not reassigned; 
 that receives another target's `onNewIntent` relaunches that target in its own container. Plugin
 state is saved in a nested Bundle bound to the plugin ClassLoader.
 
+## Delivery
+
+### `NOT_CONFIGURED` from `X2cPluginManager.load`
+
+The configuration result for this process has not arrived, it did not name the plugin, or a host
+upgrade invalidated the timeout fallback (`HOST_VERSION_CHANGED`). Keep entrances disabled until
+`applyConfig` reports `READY`; do not bypass the gate with `SignedPluginInstaller`.
+
+### `PENDING_RESTART`
+
+A different version of the plugin is already loaded in this process. The configured version is
+staged and activates on the next cold start; in-process replacement is intentionally unsupported.
+
+### `DOWNLOAD_*`, `DISK_QUOTA`, `DISK_SPACE`, `PAYLOAD_TOO_LARGE`
+
+Check the `X2cMonitor` event attributes (attempts, bytes, resumedFrom). Partial files are kept and
+resumed on the next `applyConfig`. Tune `PluginRepository.Config` limits per product rather than
+disabling them.
+
 ## Signed install
 
 ### Signature/digest/ABI/version rejection

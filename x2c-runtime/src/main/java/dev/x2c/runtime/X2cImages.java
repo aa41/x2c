@@ -184,6 +184,11 @@ public final class X2cImages {
 
         @Override public void onFailure(ImageAsset asset, Throwable error) {
             finish();
+            X2cMonitor.report(X2cEvent.builder("x2c.image.load")
+                    .failure(X2cEvent.ErrorCodes.IMAGE_LOAD_FAILED, error)
+                    .attribute("module", asset == null ? "" : asset.moduleName)
+                    .attribute("name", asset == null ? "" : asset.name)
+                    .attribute("url", asset == null ? "" : asset.url));
             delegate.onFailure(asset, error);
         }
 

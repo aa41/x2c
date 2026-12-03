@@ -130,46 +130,52 @@ also runs for system back.
    Floating, NoDisplay, ActionBar, and qualifier variants that change profile fail closed. New
    host styles may inherit `X2cPluginContainer.Opaque` or `X2cPluginContainer.Translucent`.
    Install the image loader before plugin UI requests images.
-3. Load plugins only after the server configuration for this launch names them (see
-   security-and-operations.md); never load before it returns unless its explicit-timeout policy
-   applies. Verify the signed descriptor and payload with `SignedPluginInstaller` before creating the
-   `PluginClassLoader`. Production private keys belong in an external publisher/CI signer; the APK
-   pins public keys only.
-4. Use one independent `PluginClassLoader` per physical payload. Load a known plugin entry, install
-   its generated component registry with `PluginComponentManager.loadAndInstall`, then register
-   resources using `X2C.loadModule(applicationContext, entryClass)`.
+3. Deliver plugins with `X2cPluginManager` (docs/PLUGIN_DELIVERY.md). X2C never calls the
+   configuration API: the host fetches and parses its own server response into `PluginSpec`s
+   (signed descriptor + signature bytes, payload URL, optional size and fixed entry class). Nothing
+   loads before `applyConfig` returns a result; only after the host's request explicitly timed out may
+   it call `applyTimeoutFallback()`, which reuses versions the server confirmed for the same host
+   versionCode. Production private keys belong in an external publisher/CI signer; the APK pins
+   public keys only.
+4. `load(pluginId)` on the main thread re-verifies the payload, creates one independent
+   `PluginClassLoader`, installs the generated component registry and registers the entry resource
+   module. Do not hand-roll these steps when the manager is available.
 5. Launch through `PluginActivityManager`. Same-plugin explicit component Intents are routed by the
    delegate; cross-plugin launches must name the target `pluginId` explicitly.
-
-The minimal verified installation order is:
+6. Forward `X2cMonitor` events to the host crash/analytics pipeline and aggregate failures by
+   `pluginId + versionCode + errorCode`; the server uses that to roll back or disable.
 
 ```java
-PluginDescriptor descriptor = PluginDescriptor.parse(descriptorInput);
-PluginPackage installed = SignedPluginInstaller.install(
-        application, descriptor, dexJarInput, signatureBytes, pinnedPublisherPublicKey);
-PluginClassLoader loader = SignedPluginInstaller.createClassLoader(application, installed);
+// Application.onCreate, after X2C.init(...)
+X2cPluginManager.initialize(this, PluginRepository.Config
+        .builder(pinnedPublisherPublicKey, X2cPluginManager.hostVersionCode(this))
+        .build()); // .downloader(customTransport) to reuse the app's HTTP stack
 
-Class<?> entryClass = loader.loadClass("com.example.feature.PluginEntry");
-PluginComponentRegistry registry =
-        PluginComponentManager.loadAndInstall(application, loader);
-if (!descriptor.pluginId.equals(registry.pluginId())) {
-    throw new SecurityException("Descriptor/registry pluginId mismatch");
+// When the host's configuration response arrives (host-parsed)
+List<PluginSpec> specs = new ArrayList<>();
+for (ServerPlugin item : response.plugins) {
+    specs.add(PluginSpec.builder(item.descriptor, item.signature, item.payloadUrl)
+            .expect(item.pluginId, item.versionCode)
+            .payloadSize(item.size)
+            .entryClassName(item.entryClass)
+            .build());
 }
-X2cResources resources = X2C.loadModule(application, entryClass);
+X2cPluginManager.get().applyConfig(specs, result -> refreshPluginEntrances());
 
-PluginActivityManager.startActivity(
-        application,
-        descriptor.pluginId,
-        "com.example.feature.HomeActivity");
+// Main thread, before routing into a plugin
+if (X2cPluginManager.get().isLoadable("com.example.feature")) {
+    X2cPluginManager.get().load("com.example.feature");
+    PluginActivityManager.startActivity(
+            context, "com.example.feature", "com.example.feature.HomeActivity");
+}
 ```
 
-Run this after the server configuration returns, from a host-controlled point rather than
-unconditionally in `Application.onCreate`. A framework-restored plugin container whose plugin is not
-loaded yet finishes itself; route the user from host UI once loading completes.
-
-Own and close the three delivery streams at the host boundary. The fixed entry class name and
-expected component set belong to the signed server catalog/host compatibility contract; loading an
-arbitrary class name from untrusted metadata is not a safe discovery mechanism.
+Keep plugin entrances disabled until the configuration result makes them loadable. A
+framework-restored plugin container whose plugin is not loaded yet finishes itself; route the user
+from host UI once loading completes. The fixed entry class name and expected component set belong to
+the signed server catalog/host compatibility contract; loading an arbitrary class name from
+untrusted metadata is not a safe discovery mechanism. `SignedPluginInstaller` remains available as
+a low-level API for hosts that manage delivery entirely themselves; it shares the same store.
 
 ## Capacity and lifecycle boundaries
 

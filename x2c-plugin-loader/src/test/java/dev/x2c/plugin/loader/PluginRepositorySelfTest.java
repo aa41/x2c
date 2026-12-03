@@ -1,0 +1,391 @@
+package dev.x2c.plugin.loader;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import dev.x2c.plugin.api.PluginActivityRegistry;
+import dev.x2c.runtime.X2cEvent;
+import dev.x2c.runtime.X2cMonitor;
+import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.Signature;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** End-to-end delivery tests against a local HTTP server; no Android runtime required. */
+public final class PluginRepositorySelfTest {
+    private static final String PLUGIN = "dev.x2c.sample";
+    private static final long HOST_VERSION = 100L;
+
+    private static KeyPair publisher;
+    private static KeyPair attacker;
+    private static HttpServer server;
+    private static String base;
+    private static final Map<String, byte[]> PAYLOADS = new ConcurrentHashMap<String, byte[]>();
+    private static final List<String> REQUESTS = new CopyOnWriteArrayList<String>();
+    private static final AtomicInteger DROPS = new AtomicInteger();
+    private static final List<X2cEvent> EVENTS = new CopyOnWriteArrayList<X2cEvent>();
+
+    public static void main(String[] args) throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        publisher = generator.generateKeyPair();
+        attacker = generator.generateKeyPair();
+        startServer();
+        X2cMonitor.addListener(EVENTS::add);
+        X2cMonitor.addListener(event -> { throw new IllegalStateException("listener bug"); });
+        X2cMonitor.setAttributeProvider(() -> Collections.singletonMap("channel", "test"));
+        File root = Files.createTempDirectory("x2c-repository-").toFile();
+        try {
+            notConfiguredUntilServerAnswers(new File(root, "gate"));
+            downloadsVerifiesAndReusesInstalledPayload(new File(root, "fresh"));
+            resumesAfterDroppedConnection(new File(root, "resume"));
+            rejectsTamperedPayloadAfterRetries(new File(root, "tampered"));
+            enforcesTotalDeadline(new File(root, "timeout"));
+            rejectsBadMetadataBeforeDownloading(new File(root, "metadata"));
+            enforcesDiskQuota(new File(root, "quota"));
+            cleansUpAndStagesNewVersionWhileLoaded(new File(root, "upgrade"));
+            timeoutFallbackIsBoundToHostVersion(new File(root, "fallback"));
+            rejectsCleartextAndHttpErrors(new File(root, "policy"));
+            System.out.println("PluginRepositorySelfTest: passed");
+        } finally {
+            server.stop(0);
+            PluginStore.deleteRecursively(root);
+        }
+    }
+
+    private static void notConfiguredUntilServerAnswers(File root) throws Exception {
+        PluginRepository repository = repository(root, config());
+        expectCode("NOT_CONFIGURED", () -> repository.openActive(PLUGIN));
+        require(!repository.isActive(PLUGIN), "Nothing is active before configuration");
+        PluginRepository.SyncResult result = repository.applyConfig(
+                Collections.singletonList(spec(1, payload(1), "ok", null)));
+        require(result.isReady(PLUGIN), "Configured plugin must be ready: " + result);
+        expectCode("NOT_CONFIGURED", () -> repository.openActive("dev.x2c.other"));
+        require(repository.openActive(PLUGIN).dexFile.isFile(), "Active payload must open");
+    }
+
+    private static void downloadsVerifiesAndReusesInstalledPayload(File root) throws Exception {
+        EVENTS.clear();
+        PluginRepository repository = repository(root, config());
+        byte[] payload = payload(2);
+        PluginSpec spec = spec(2, payload, "ok", "com.example.Entry");
+        PluginRepository.SyncResult first = repository.applyConfig(Collections.singletonList(spec));
+        require(first.isReady(PLUGIN), "First sync failed: " + first);
+        PluginPackage opened = repository.openActive(PLUGIN);
+        require(java.util.Arrays.equals(payload, Files.readAllBytes(opened.dexFile.toPath())),
+                "Installed bytes differ");
+        require(!opened.dexFile.canWrite(), "Dynamic code must be read-only");
+        require("com.example.Entry".equals(repository.entryClassName(PLUGIN)), "Entry class lost");
+        require(event("x2c.plugin.download", X2cEvent.Status.SUCCESS) != null, "No download event");
+        require("test".equals(event("x2c.plugin.config", null).attributes.get("channel")),
+                "Common attributes must be merged");
+
+        int requests = REQUESTS.size();
+        PluginRepository restarted = repository(root, config());
+        require(restarted.applyConfig(Collections.singletonList(spec)).isReady(PLUGIN),
+                "Installed payload must be reused");
+        require(REQUESTS.size() == requests, "Installed payload must not be downloaded again");
+    }
+
+    private static void resumesAfterDroppedConnection(File root) throws Exception {
+        REQUESTS.clear();
+        DROPS.set(1);
+        PluginRepository repository = repository(root, config());
+        PluginRepository.SyncResult result = repository.applyConfig(
+                Collections.singletonList(spec(3, payload(3), "drop", null)));
+        require(result.isReady(PLUGIN), "Resumed download failed: " + result);
+        require(REQUESTS.size() == 2, "Expected one dropped and one resumed request: " + REQUESTS);
+        require(REQUESTS.get(1).contains("Range=bytes=") && !REQUESTS.get(1).contains("bytes=0-"),
+                "Second request must resume with an HTTP Range: " + REQUESTS);
+        require(!new File(root, ".downloads").exists()
+                        || new File(root, ".downloads").list().length == 0,
+                "Partial file must be removed after install");
+    }
+
+    private static void rejectsTamperedPayloadAfterRetries(File root) throws Exception {
+        PluginRepository repository = repository(root, config());
+        PluginRepository.SyncResult result = repository.applyConfig(
+                Collections.singletonList(spec(4, payload(4), "bad", null)));
+        expectOutcome(result, "DIGEST_MISMATCH");
+        require(!repository.isActive(PLUGIN), "Tampered plugin must not be active");
+    }
+
+    private static void enforcesTotalDeadline(File root) throws Exception {
+        PluginRepository.Config slow = baseConfig().totalTimeoutMs(400L).readTimeoutMs(5_000)
+                .build();
+        PluginRepository.SyncResult result = repository(root, slow).applyConfig(
+                Collections.singletonList(spec(5, payload(5), "slow", null)));
+        expectOutcome(result, "DOWNLOAD_TIMEOUT");
+    }
+
+    private static void rejectsBadMetadataBeforeDownloading(File root) throws Exception {
+        PluginRepository repository = repository(root, config());
+        require(repository.applyConfig(Collections.singletonList(spec(7, payload(7), "ok", null)))
+                .isReady(PLUGIN), "Setup install failed");
+        REQUESTS.clear();
+        expectOutcome(repository.applyConfig(
+                Collections.singletonList(spec(6, payload(6), "ok", null))), "DOWNGRADE_REJECTED");
+        expectOutcome(repository.applyConfig(
+                Collections.singletonList(spec(7, payload(77), "ok", null))), "VERSION_REUSED");
+        expectOutcome(repository.applyConfig(Collections.singletonList(
+                signed(8, payload(8), "ok", attacker))), "SIGNATURE_INVALID");
+        expectOutcome(repository.applyConfig(Collections.singletonList(
+                spec(9, payload(9), "ok", null, PluginActivityRegistry.CURRENT_RUNTIME_ABI + 1))),
+                "ABI_MISMATCH");
+        require(REQUESTS.isEmpty(), "Rejected metadata must not download: " + REQUESTS);
+    }
+
+    private static void enforcesDiskQuota(File root) throws Exception {
+        PluginRepository.Config tiny = baseConfig().diskQuotaBytes(1024L).build();
+        expectOutcome(repository(root, tiny).applyConfig(
+                Collections.singletonList(spec(10, payload(10), "ok", null))), "DISK_QUOTA");
+        PluginRepository.Config small = baseConfig().maxPayloadBytes(1024L).build();
+        expectOutcome(repository(root, small).applyConfig(
+                Collections.singletonList(spec(11, payload(11), "ok", null))), "PAYLOAD_TOO_LARGE");
+    }
+
+    private static void cleansUpAndStagesNewVersionWhileLoaded(File root) throws Exception {
+        PluginRepository repository = repository(root, config());
+        PluginSpec v20 = spec(20, payload(20), "ok", null);
+        require(repository.applyConfig(Collections.singletonList(v20)).isReady(PLUGIN), "v20");
+        PluginPackage loaded = repository.openActive(PLUGIN);
+        repository.markLoaded(loaded);
+
+        PluginSpec v21 = spec(21, payload(21), "ok", null);
+        PluginRepository.SyncResult staged = repository.applyConfig(Collections.singletonList(v21));
+        require(staged.outcomes.get(PLUGIN).state == PluginRepository.State.PENDING_RESTART,
+                "A loaded plugin must not be replaced in-process: " + staged);
+        require(loaded.dexFile.isFile(), "Loaded payload must survive cleanup");
+
+        // Next process: only the configured version remains after cleanup.
+        PluginRepository next = repository(root, config());
+        require(next.applyConfig(Collections.singletonList(v21)).isReady(PLUGIN), "v21 ready");
+        require(!loaded.dexFile.getParentFile().exists(), "Unconfigured old version must be removed");
+        next.applyConfig(Collections.<PluginSpec>emptyList());
+        require(!next.isActive(PLUGIN), "Removed plugin is no longer loadable");
+        require(new File(root, PLUGIN).exists(),
+                "A version active earlier in this process survives until the next process");
+        repository(root, config()).applyConfig(Collections.<PluginSpec>emptyList());
+        require(!new File(root, PLUGIN).exists(), "Plugin removed from configuration is deleted");
+        require(event("x2c.plugin.cleanup", null) != null, "Cleanup must be reported");
+    }
+
+    private static void timeoutFallbackIsBoundToHostVersion(File root) throws Exception {
+        PluginSpec spec = spec(30, payload(30), "ok", "com.example.Entry");
+        require(repository(root, config()).applyConfig(Collections.singletonList(spec))
+                .isReady(PLUGIN), "Setup");
+        // A payload installed by an older store has no metadata files; reuse must backfill them.
+        File version = new File(new File(root, PLUGIN), spec.descriptor.installationDirectoryName());
+        require(new File(version, PluginStore.DESCRIPTOR_FILE).delete()
+                        && new File(version, PluginStore.SIGNATURE_FILE).delete(), "Setup metadata");
+        require(repository(root, config()).applyConfig(Collections.singletonList(spec))
+                .isReady(PLUGIN), "Reuse of a legacy install");
+        require(new File(version, PluginStore.DESCRIPTOR_FILE).isFile()
+                        && new File(version, PluginStore.SIGNATURE_FILE).isFile(),
+                "Reusing a legacy install must backfill descriptor/signature");
+
+        PluginRepository sameHost = repository(root, config());
+        require(sameHost.applyTimeoutFallback().equals(Collections.singletonList(PLUGIN)),
+                "Fallback must reuse the server-confirmed version");
+        require(sameHost.openActive(PLUGIN).versionCode == 30, "Fallback opens confirmed version");
+        require("com.example.Entry".equals(sameHost.entryClassName(PLUGIN)), "Fallback entry");
+
+        EVENTS.clear();
+        PluginRepository upgradedHost = repository(root,
+                PluginRepository.Config.builder(publisher.getPublic(), HOST_VERSION + 1)
+                        .allowCleartext(true).build());
+        require(upgradedHost.applyTimeoutFallback().isEmpty(),
+                "A host upgrade invalidates the confirmed set");
+        X2cEvent changed = event("x2c.plugin.fallback", X2cEvent.Status.FAILURE);
+        require(changed != null && "HOST_VERSION_CHANGED".equals(changed.errorCode),
+                "Host version change must be reported");
+        expectCode("NOT_CONFIGURED", () -> upgradedHost.openActive(PLUGIN));
+
+        PluginRepository configured = repository(root, config());
+        configured.applyConfig(Collections.<PluginSpec>emptyList());
+        require(configured.applyTimeoutFallback().isEmpty(),
+                "A late timeout must not override the server answer");
+    }
+
+    private static void rejectsCleartextAndHttpErrors(File root) throws Exception {
+        PluginRepository strict = repository(root,
+                PluginRepository.Config.builder(publisher.getPublic(), HOST_VERSION).build());
+        expectOutcome(strict.applyConfig(
+                Collections.singletonList(spec(40, payload(40), "ok", null))), "CONFIG_INVALID");
+        expectOutcome(repository(root, config()).applyConfig(
+                Collections.singletonList(spec(41, payload(41), "missing", null))), "DOWNLOAD_HTTP");
+    }
+
+    // ---------------------------------------------------------------------------------------------
+
+    private static PluginRepository repository(File root, PluginRepository.Config config) {
+        return new PluginRepository(root, config);
+    }
+
+    private static PluginRepository.Config.Builder baseConfig() {
+        return PluginRepository.Config.builder(publisher.getPublic(), HOST_VERSION)
+                .allowCleartext(true).retryBackoffMs(10L).minFreeSpaceBytes(0L);
+    }
+
+    private static PluginRepository.Config config() {
+        return baseConfig().build();
+    }
+
+    private static byte[] payload(int seed) {
+        byte[] bytes = new byte[96 * 1024 + seed];
+        new Random(seed).nextBytes(bytes);
+        return bytes;
+    }
+
+    private static PluginSpec spec(long version, byte[] payload, String mode, String entry)
+            throws Exception {
+        return spec(version, payload, mode, entry, PluginActivityRegistry.CURRENT_RUNTIME_ABI);
+    }
+
+    private static PluginSpec spec(long version, byte[] payload, String mode, String entry, int abi)
+            throws Exception {
+        PluginDescriptor descriptor = new PluginDescriptor(PLUGIN, version, version + ".0", abi,
+                PluginDescriptor.EMPTY_DEPENDENCY_CLOSURE_SHA256, sha256(payload));
+        String name = PLUGIN + "-" + version + "-" + descriptor.sha256;
+        PAYLOADS.put(name, payload);
+        PluginSpec.Builder builder = PluginSpec.builder(descriptor.signedBytes(),
+                sign(descriptor, publisher), base + "/" + mode + "/" + name)
+                .payloadSize(payload.length).expect(PLUGIN, version);
+        if (entry != null) builder.entryClassName(entry);
+        return builder.build();
+    }
+
+    private static PluginSpec signed(long version, byte[] payload, String mode, KeyPair key)
+            throws Exception {
+        PluginDescriptor descriptor = new PluginDescriptor(PLUGIN, version, version + ".0",
+                PluginActivityRegistry.CURRENT_RUNTIME_ABI,
+                PluginDescriptor.EMPTY_DEPENDENCY_CLOSURE_SHA256, sha256(payload));
+        String name = PLUGIN + "-" + version + "-" + descriptor.sha256;
+        PAYLOADS.put(name, payload);
+        return PluginSpec.builder(descriptor.signedBytes(), sign(descriptor, key),
+                base + "/" + mode + "/" + name).build();
+    }
+
+    private static byte[] sign(PluginDescriptor descriptor, KeyPair key) throws Exception {
+        Signature signer = Signature.getInstance(PluginDescriptor.SIGNATURE_ALGORITHM);
+        signer.initSign(key.getPrivate());
+        signer.update(descriptor.signedBytes());
+        return signer.sign();
+    }
+
+    private static String sha256(byte[] bytes) throws Exception {
+        return PluginStore.hex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    }
+
+    /** Modes: ok (Range-aware), drop (truncates the first N responses), bad, slow, missing. */
+    private static void startServer() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", PluginRepositorySelfTest::handle);
+        server.start();
+        base = "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+
+    private static void handle(HttpExchange exchange) throws IOException {
+        String[] path = exchange.getRequestURI().getPath().split("/", 3);
+        String mode = path[1];
+        String range = exchange.getRequestHeaders().getFirst("Range");
+        REQUESTS.add(mode + " Range=" + range);
+        byte[] payload = PAYLOADS.get(path[2]);
+        if (payload == null || "missing".equals(mode)) {
+            exchange.sendResponseHeaders(404, -1);
+            exchange.close();
+            return;
+        }
+        if ("bad".equals(mode)) {
+            payload = payload.clone();
+            payload[payload.length / 2] ^= 0x5a;
+        }
+        int start = 0;
+        if (range != null && range.startsWith("bytes=")) {
+            start = Integer.parseInt(range.substring(6, range.indexOf('-')));
+            exchange.getResponseHeaders().add("Content-Range",
+                    "bytes " + start + "-" + (payload.length - 1) + "/" + payload.length);
+            exchange.sendResponseHeaders(206, payload.length - start);
+        } else {
+            exchange.sendResponseHeaders(200, payload.length);
+        }
+        try (OutputStream body = exchange.getResponseBody()) {
+            if ("drop".equals(mode) && DROPS.getAndDecrement() > 0) {
+                body.write(payload, start, (payload.length - start) / 2);
+                body.flush();
+                throw new IOException("simulated connection drop");
+            }
+            int chunk = 8192;
+            for (int offset = start; offset < payload.length; offset += chunk) {
+                if ("slow".equals(mode)) sleep(150L);
+                body.write(payload, offset, Math.min(chunk, payload.length - offset));
+            }
+        } catch (IOException dropped) {
+            exchange.close();
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+
+    private interface Action {
+        void run() throws Exception;
+    }
+
+    private static void expectCode(String code, Action action) throws Exception {
+        try {
+            action.run();
+            throw new AssertionError("Expected " + code);
+        } catch (PluginException expected) {
+            require(code.equals(expected.errorCode),
+                    "Expected " + code + " but got " + expected.errorCode + ": "
+                            + expected.getMessage());
+        }
+    }
+
+    private static void expectOutcome(PluginRepository.SyncResult result, String code) {
+        PluginRepository.Outcome outcome = result.outcomes.get(PLUGIN);
+        require(outcome != null && outcome.state == PluginRepository.State.FAILED
+                        && outcome.error != null && code.equals(outcome.error.errorCode),
+                "Expected " + code + " but got " + result);
+        X2cEvent failure = null;
+        for (X2cEvent event : EVENTS) {
+            if (event.status == X2cEvent.Status.FAILURE && code.equals(event.errorCode)) {
+                failure = event;
+            }
+        }
+        require(failure != null, "Failure " + code + " must be reported to X2cMonitor");
+    }
+
+    private static X2cEvent event(String name, X2cEvent.Status status) {
+        X2cEvent found = null;
+        for (X2cEvent event : EVENTS) {
+            if (event.name.equals(name) && (status == null || event.status == status)) {
+                found = event;
+            }
+        }
+        return found;
+    }
+
+    private static void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void require(boolean value, String message) {
+        if (!value) throw new AssertionError(message);
+    }
+}

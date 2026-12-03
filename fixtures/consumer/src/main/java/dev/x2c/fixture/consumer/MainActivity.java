@@ -27,14 +27,9 @@ public final class MainActivity extends BusinessBaseActivity {
     page.addView(text("X²  LAB", 16, 0xFF5566DD));
     page.addView(text("三个 Demo，一个 APK", 27, 0xFF14213D));
     page.addView(text("能力验证 · 视频社区 · 标准集成", 15, 0xFF748096));
-    Throwable failure = HostApplication.getPluginFailure();
-    TextView status =
-        text(
-            failure == null ? "● 插件已就绪 · 宿主 Application 共享" : "插件安装失败：" + failure,
-            13,
-            failure == null ? 0xFF078568 : 0xFFCE3A50);
+    status = text("", 13, 0xFF078568);
     page.addView(status);
-    card(
+    pluginCards.add(card(
         page,
         "01",
         "全能力实验室",
@@ -45,8 +40,8 @@ public final class MainActivity extends BusinessBaseActivity {
                 this,
                 DynamicLibraryLoader.LAYOUT_PLUGIN_ID,
                 DynamicLibraryLoader.LAYOUT_ACTIVITY_CLASS),
-        failure == null);
-    card(
+        false));
+    pluginCards.add(card(
         page,
         "02",
         "哔哩哔哩风格首页",
@@ -57,7 +52,7 @@ public final class MainActivity extends BusinessBaseActivity {
                 this,
                 DynamicLibraryLoader.COMPONENT_PLUGIN_ID,
                 "dev.x2c.fixture.secondary.VideoHomeActivity"),
-        failure == null);
+        false));
     card(
         page,
         "03",
@@ -80,9 +75,43 @@ public final class MainActivity extends BusinessBaseActivity {
     scroll.setFillViewport(true);
     scroll.addView(page);
     setContentView(scroll);
+    DynamicLibraryLoader.addListener(renderPluginState);
+    renderPluginState.run();
   }
 
-  private void card(
+  @Override
+  protected void onDestroy() {
+    DynamicLibraryLoader.removeListener(renderPluginState);
+    super.onDestroy();
+  }
+
+  private TextView status;
+  private final java.util.List<View> pluginCards = new java.util.ArrayList<>();
+  private final Runnable renderPluginState = this::renderPluginState;
+
+  /** Plugin entries stay disabled until the server configuration result made them loadable. */
+  private void renderPluginState() {
+    Throwable failure = HostApplication.getPluginFailure();
+    if (failure == null) failure = DynamicLibraryLoader.failure();
+    DynamicLibraryLoader.State state = DynamicLibraryLoader.state();
+    boolean ready = failure == null && state == DynamicLibraryLoader.State.READY;
+    if (failure != null) {
+      status.setText("插件安装失败：" + failure);
+      status.setTextColor(0xFFCE3A50);
+    } else if (ready) {
+      status.setText("● 插件已就绪 · 宿主 Application 共享");
+      status.setTextColor(0xFF078568);
+    } else {
+      status.setText("○ 正在同步插件配置…");
+      status.setTextColor(0xFF748096);
+    }
+    for (View card : pluginCards) {
+      card.setEnabled(ready);
+      card.setAlpha(ready ? 1f : .45f);
+    }
+  }
+
+  private View card(
       LinearLayout page,
       String number,
       String title,
@@ -108,6 +137,7 @@ public final class MainActivity extends BusinessBaseActivity {
     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
     lp.topMargin = dp(20);
     page.addView(card, lp);
+    return card;
   }
 
   private TextView text(String value, int size, int color) {

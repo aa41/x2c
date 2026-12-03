@@ -269,7 +269,7 @@ payload 流式写入 app 私有目录并校验 SHA-256。动态代码临时文�
 内容前设为只读，以满足 Android 14 动态代码加载要求；安装器持久化每个 pluginId 的最高 versionCode，
 拒绝降级及“相同 versionCode、不同摘要”。灰度、停用和回滚由服务端配置完成：回滚时把已知可用的内容用
 更高的 versionCode 重新签名下发，客户端不做本地崩溃回滚，也不能为回滚放宽防降级检查。下载超时、断点续传、
-磁盘配额和旧版本清理仍需在宿主侧实现。
+磁盘配额和旧版本清理由 `X2cPluginManager` 提供，见 [PLUGIN_DELIVERY](PLUGIN_DELIVERY.md)。
 
 fixture 内的 private key 只用于可重复测试，不能复制到生产；生产私钥必须留在隔离签名服务/HSM。
 

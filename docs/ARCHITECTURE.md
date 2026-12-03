@@ -750,11 +750,12 @@ bash ./scripts/verify-plugin-showcases.sh
 
 ### P0：发布安全与兼容
 
-- descriptor 增加 host/facade API 版本范围并在客户端二次校验；
+- ~~descriptor 增加 host/facade API 版本范围~~：改为由服务端按宿主版本约束下发区间，客户端只在超时兜底时
+  绑定宿主 versionCode；
 - 自动生成或审计插件对宿主 facade 的依赖和 R8 keep rules；
-- 宿主侧插件包管理：按服务端配置加载、下载超时/断点续传/磁盘配额/旧版本清理；灰度、kill switch 与回滚
-  由服务端配置完成（回滚以更高 versionCode 重新签名）；
-- 完成进程死亡/冷恢复协议；
+- ~~宿主侧插件包管理与可观测性~~：已由 `X2cPluginManager`/`PluginRepository`/`X2cMonitor` 实现，见
+  [PLUGIN_DELIVERY](PLUGIN_DELIVERY.md)；灰度、kill switch 与回滚由服务端配置完成；
+- 进程死亡/冷恢复：插件未加载时容器关闭并上报，宿主在服务端配置返回、插件加载后重新路由；
 - 扩展真机/API/OEM/R8 矩阵。
 
 ### P1：资源与 UI
@@ -768,8 +769,8 @@ bash ./scripts/verify-plugin-showcases.sh
 
 - AES-GCM envelope encryption + Android Keystore；
 - 服务端 capability catalog 和自动兼容矩阵；
-- 下载磁盘配额、清理和观测；
-- 插件安装/启动/组件/图片统一 tracing 和故障归因。
+- ~~下载磁盘配额、清理和观测~~、~~插件安装/启动/组件/图片统一事件与错误码~~：见 PLUGIN_DELIVERY；
+- 端到端 tracing（跨宿主业务链路的 trace id 串联）。
 
 ## 17. 关键设计决策摘要
 
@@ -793,6 +794,7 @@ bash ./scripts/verify-plugin-showcases.sh
 - [可行性与支持矩阵](FEASIBILITY.md)
 - [Activity 插件设计](ACTIVITY_PLUGIN.md)
 - [Android 插件组件协议](PLUGIN_COMPONENTS.md)
+- [插件下发、加载与可观测性](PLUGIN_DELIVERY.md)
 - [pluginMode 安全切换指南](PLUGIN_MODE.md)
 - [Fixture 使用与验证](../fixtures/README.md)
 - [项目入口](../README.md)

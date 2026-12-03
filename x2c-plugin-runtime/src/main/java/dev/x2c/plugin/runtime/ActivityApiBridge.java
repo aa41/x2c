@@ -38,6 +38,12 @@ public final class ActivityApiBridge {
     public static Activity requireFrameworkActivity(Activity receiver, String api) {
         Activity activity = Objects.requireNonNull(receiver, "activity");
         if (activity instanceof PluginActivity) {
+            dev.x2c.runtime.X2cMonitor.report(dev.x2c.runtime.X2cEvent
+                    .builder("x2c.activity.unsupported_api")
+                    .failure(dev.x2c.runtime.X2cEvent.ErrorCodes.UNSUPPORTED_ACTIVITY_API, null)
+                    .plugin(((PluginActivity) activity).getPluginId(), 0L)
+                    .attribute("api", api)
+                    .attribute("activity", activity.getClass().getName()));
             throw new UnsupportedOperationException("Activity API " + api
                     + " is not supported on plugin Activity " + activity.getClass().getName()
                     + ". Call getContainerActivity() explicitly if running it on the host "

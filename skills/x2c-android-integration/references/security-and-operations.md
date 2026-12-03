@@ -89,6 +89,11 @@ and does not implement its own crash-loop rollback.
 - Framework-restored plugin containers (Recents, process death) whose plugin is not loaded yet are
   finished with an `X2cPluginContainer` log instead of crash-looping; users return to host UI.
 
+`X2cPluginManager`/`PluginRepository` implement this contract (docs/PLUGIN_DELIVERY.md): resumable
+downloads with connect/read/total deadlines and retries, payload size limit, disk quota and free-space
+reserve, cleanup of everything the configuration no longer names, host-version-bound timeout
+fallback, and `X2cMonitor` events with stable error codes for server-side rollback decisions.
+
 Never “fix” a failed upgrade by lowering the local version check or accepting the same version code
 with new bytes.
 

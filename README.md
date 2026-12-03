@@ -16,6 +16,7 @@ Application 共享、宿主初始化、Activity 主题和 ClassLoader 身份约�
 - [动态插件安装与运行时序列图](diagram/x2c-architecture/runtime-sequence.svg)
 - [Activity 插件设计](docs/ACTIVITY_PLUGIN.md)
 - [Android 插件组件协议](docs/PLUGIN_COMPONENTS.md)
+- [插件下发、加载与可观测性](docs/PLUGIN_DELIVERY.md)
 - [pluginMode 安全切换指南](docs/PLUGIN_MODE.md)
 - [gscandroidkit OAuth 插件化兼容改造与跨项目验收](docs/CHANGESET_GSC_OAUTH_PLUGINIZATION.md)
 
