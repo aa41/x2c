@@ -133,8 +133,9 @@ Drawable icon = res.getDrawable(this, "host_only_icon"); // 插件未声明时�
   `InternalBack`。
 - 退出动画写在 `finish()` 重写里，系统返回也会经过它。
 - 构造函数和字段初始化中不要访问 Context/Window/Resources，放到 `onCreate`。
-- 插件类实现**宿主**接口时，若 minSdk < 24，不要依赖该接口的 Java 8 default 方法（插件 D8 看不到宿主
-  类，无法生成桥接方法），在插件类中显式实现。
+- 插件类实现**宿主**接口时，必须显式实现该接口的全部 default 方法；不要为带 default 方法的宿主接口写
+  lambda/方法引用，也不要调用宿主接口的 static 方法或 `宿主接口.super.xxx()`。宿主与插件分别做 Java 8
+  脱糖，宿主 minSdk < 24 时这些写法在任何系统版本上都会运行期报错，因此构建期会直接拦截。
 - 跨插件跳转用 `PluginActivityManager.startActivity(context, 目标pluginId, 目标类名)`；同插件内普通
   显式 Intent 即可。
 
@@ -365,6 +366,7 @@ x2c-plugin-v2
 | 构建：Unsupported XML / styleable / qualifier / vector | 资源超出插件模式支持范围 | 改写为支持的子集，或该页面留在宿主/普通模式 |
 | 构建：AndroidX / AppCompat / Material | 插件第一阶段不支持 | 使用 framework 组件 |
 | 构建：base class must be packaged / `@X2cPluginBase` | 父类链无法闭合 | 给共享 BaseActivity 加 `@X2cPluginBase`，或继承 `BasePluginActivity` |
+| 构建：`depends on Java 8 interface desugaring of host-owned interfaces` | 依赖了宿主接口的 default/static 方法或为其写了 lambda | 按报错在插件类中显式实现对应方法；lambda 改为显式类 |
 | 运行：`UnsupportedOperationException ... requireFrameworkActivity` | 工具类把插件 Activity 当真实 Activity 调用了表外 API | 传 `getContainerActivity()` |
 | `NOT_CONFIGURED` | 配置未返回、配置未包含该插件，或宿主升级后兜底失效 | 等 `applyConfig` 返回 `READY` 再打开入口 |
 | `PENDING_RESTART` | 进程内已加载旧版本 | 正常现象，下次冷启动生效 |

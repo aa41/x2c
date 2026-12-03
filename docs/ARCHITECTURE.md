@@ -679,6 +679,8 @@ DEX JAR
 - 不安全 Manifest、资源 AAR、assets/JNI/Java resources；
 - AndroidX/AppCompat/Material 或不能闭合的组件继承链；
 - 插件 Activity 调用 Activity API 代理表之外的方法，或重写容器不转发的回调；
+- 插件依赖宿主接口的 Java 8 default/static 方法（继承未实现的 default、为其写 lambda、调用 static 或
+  `Interface.super`）：宿主与插件分别脱糖，宿主 minSdk < 24 时必然运行期失败；
 - 重复 class、伪造/打包宿主 runtime；
 - 组件非 public/abstract/无 public 无参构造；
 - 超出容器 slot 上限或 Provider authority 冲突。

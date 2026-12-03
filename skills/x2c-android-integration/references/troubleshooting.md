@@ -86,6 +86,14 @@ A runtime `UnsupportedOperationException` from `ActivityApiBridge.requireFramewo
 helper received the plugin delegate through an `Activity`-typed parameter; pass
 `getContainerActivity()` or use a supported API.
 
+### `depends on Java 8 interface desugaring of host-owned interfaces`
+
+The host APK and the plugin DEX are desugared separately; with a host minSdk below 24 the host moves
+default/static interface bodies into synthetic companions that the plugin cannot rely on. Implement
+every default method of host interfaces explicitly in plugin classes, replace lambdas/method
+references for such interfaces with classes, and avoid host interface static or `Interface.super`
+calls. Do not add the host classpath to D8 as a workaround.
+
 ### Plugin Activity starts but behaves unlike a real Activity
 
 The business object is a delegate attached to a real host container. Check the documented bridged

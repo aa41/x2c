@@ -189,6 +189,7 @@ public final class X2cCodegenPlugin implements Plugin<Project> {
                         task.getD8ImplementationJar().set(new File(
                                 d8Executable.getParentFile(), "lib/d8.jar"));
                         task.getBootClasspath().from(android.getBootClasspath());
+                        task.getClasspath().from(compileClasses(variant));
                         task.getMinApi().set(extension.getMinApi());
                         task.getPluginMode().set(pluginModeProvider(project, extension));
                         task.getOutputJar().set(new File(
@@ -335,5 +336,17 @@ public final class X2cCodegenPlugin implements Plugin<Project> {
             return value;
         }
         return value.substring(0, 1).toUpperCase(Locale.ROOT) + value.substring(1);
+    }
+
+    /**
+     * AGP's stable "android-classes" view of the variant compile classpath (AGP 3.5-8.x), used to
+     * tell host-owned classes from payload classes.
+     */
+    private static org.gradle.api.file.FileCollection compileClasses(LibraryVariant variant) {
+        final org.gradle.api.attributes.Attribute<String> artifactType =
+                org.gradle.api.attributes.Attribute.of("artifactType", String.class);
+        return variant.getCompileConfiguration().getIncoming().artifactView(view ->
+                view.attributes(attributes ->
+                        attributes.attribute(artifactType, "android-classes"))).getFiles();
     }
 }

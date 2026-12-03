@@ -20,6 +20,7 @@ import org.gradle.api.GradleException;
 import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.Property;
+import org.gradle.api.tasks.Classpath;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.InputFile;
 import org.gradle.api.tasks.InputFiles;
@@ -36,6 +37,13 @@ public abstract class DexJarTask extends DefaultTask {
     @InputFiles
     @PathSensitive(PathSensitivity.NONE)
     public abstract ConfigurableFileCollection getBootClasspath();
+
+    /**
+     * Module compile classpath. Classes found here but not in the payload are host-owned; the
+     * desugaring boundary check uses them before D8 runs.
+     */
+    @Classpath
+    public abstract ConfigurableFileCollection getClasspath();
 
     @InputFile
     @PathSensitive(PathSensitivity.NONE)
@@ -60,6 +68,14 @@ public abstract class DexJarTask extends DefaultTask {
             throw new GradleException(
                     "x2c<Variant>DexJar requires x2c.pluginMode=true. "
                             + "Normal integration mode must publish and consume the AAR.");
+        }
+        try {
+            dev.x2c.compiler.DesugaringBoundaryVerifier.verify(
+                    getInputJar().get().getAsFile(),
+                    getClasspath().getFiles(),
+                    getBootClasspath().getFiles());
+        } catch (dev.x2c.compiler.ResourceCompilationException error) {
+            throw new GradleException(error.getMessage(), error);
         }
         Path work = getTemporaryDir().toPath().resolve("d8-output");
         if (Files.exists(work)) {

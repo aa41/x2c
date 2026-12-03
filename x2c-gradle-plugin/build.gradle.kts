@@ -45,6 +45,7 @@ dependencies {
     // Java 8 bytecode/API contract is verified separately against AGP 3.5.4.
     compileOnly("com.android.tools.build:gradle:8.11.1")
     implementation("com.google.code.gson:gson:2.11.0")
+    implementation("org.ow2.asm:asm:9.8")
 
 }
 
@@ -59,5 +60,13 @@ val compilerTest by tasks.registering(JavaExec::class) {
     })
 }
 
+val desugaringBoundaryTest by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Verifies the plugin/host Java 8 interface desugaring boundary check."
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass.set("dev.x2c.compiler.DesugaringBoundaryVerifierSelfTest")
+}
+
 tasks.test { enabled = false }
-tasks.check { dependsOn(compilerTest) }
+tasks.check { dependsOn(compilerTest, desugaringBoundaryTest) }

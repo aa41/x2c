@@ -107,6 +107,10 @@ project. It defines the modules, artifacts, DSL, ownership, and runtime API shar
   reflection; use a supported API, `getContainerActivity()` where container semantics are correct,
   or extend the table together with runtime support and an ABI bump. Screens with internal back state
   need `OnBackInvokedCallback` for Android 16+ in addition to `onBackPressed()`.
+- Plugin classes must not rely on Java 8 desugaring of host-owned interfaces: implement every
+  inherited default method explicitly, do not create lambdas for host interfaces with default
+  methods, and do not call host interface static or `Interface.super` methods. The DEX task fails
+  the build otherwise; never pass the host classpath to D8 to "fix" it.
 - Plugin loading is server-authoritative: do not load before the launch configuration returns
   (or its explicit timeout policy applies), and treat rollback/disable as server actions. Rollback
   re-signs known-good bytes with a higher `versionCode`; never weaken downgrade checks.
