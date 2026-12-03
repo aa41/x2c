@@ -97,6 +97,32 @@ fallback, and `X2cMonitor` events with stable error codes for server-side rollba
 Never “fix” a failed upgrade by lowering the local version check or accepting the same version code
 with new bytes.
 
+## Publishing pipeline
+
+The publisher builds `x2cBuild<Variant>` in plugin mode, then signs one descriptor per payload. The
+descriptor is exactly seven UTF-8 lines, each ending in `\n`:
+
+```text
+x2c-plugin-v2
+<pluginId>
+<versionCode>
+<versionName>                  # [A-Za-z0-9._-]+
+<runtimeAbiVersion>            # from activities.json
+<dependencyClosureSha256>      # from activities.json
+<sha256 of codegen-dex.jar>    # lowercase hex
+```
+
+```bash
+openssl dgst -sha256 -sign publisher.pem -out signature descriptor   # SHA256withRSA
+openssl rsa -in publisher.pem -pubout -outform DER | base64          # host-pinned public key
+```
+
+Inside an X2C checkout, `scripts/sign-plugin-payload.sh` performs these steps and writes a
+`config-entry.json` (pluginId, versionCode, size, payloadUrl, base64 descriptor and signature,
+optional entryClass) that a configuration server can return for the host's `PluginSpec.builder`.
+Upload payloads to immutable, content-addressed URLs. Keep the private key in CI secrets or an
+HSM-backed signer; never print it, commit it, or package it.
+
 ## Store and policy considerations
 
 Server-delivered executable code can conflict with Google Play policy, review expectations, and

@@ -18,8 +18,12 @@ semantics.
   [references/plugin-mode.md](references/plugin-mode.md).
 - For an ordinary Android library merged into an application, use normal mode and read
   [references/normal-mode.md](references/normal-mode.md).
-- For signing, updates, hardening SDKs, custom Application/ClassLoader behavior, or production
-  rollout, also read [references/security-and-operations.md](references/security-and-operations.md).
+- For signing, the publishing pipeline, server-driven delivery, updates, hardening SDKs, custom
+  Application/ClassLoader behavior, or production rollout, also read
+  [references/security-and-operations.md](references/security-and-operations.md).
+- For an X2C version upgrade, compare the component runtime ABI first: an ABI change requires
+  rebuilding and re-signing every plugin with a higher versionCode and server-side targeting of the
+  new host versions.
 - For build/device checks or a failed integration, read
   [references/verification.md](references/verification.md) and then the relevant section of
   [references/troubleshooting.md](references/troubleshooting.md).

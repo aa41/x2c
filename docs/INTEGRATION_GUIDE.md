@@ -1,0 +1,387 @@
+# X2C 业务接入指南
+
+面向业务团队的分角色接入手册。架构与原理见 [ARCHITECTURE](ARCHITECTURE.md)；用 AI 助手接入时直接使用
+[AI 接入提示词](AI_PROMPTS.md)。
+
+> 适用版本：组件 runtime ABI 6，AGP 3.5.x–8.x（暂不支持 AGP 9），minSdk 21。
+
+## 0. 先判断：能不能接、用哪种模式
+
+| 你的需求 | 选择 |
+|---|---|
+| 页面/功能需要在宿主 APK 发版之后由服务端下发 | **插件模式**（`pluginMode=true`，产物是只含代码的 DEX JAR） |
+| 只是普通 Android 库，随宿主一起打包 | **普通模式**（`pluginMode=false`，产物是标准 AAR，见 [PLUGIN_MODE](PLUGIN_MODE.md)） |
+| 发行渠道是 Google Play | 不要启用服务端下发 DEX（政策风险，见 [ACTIVITY_PLUGIN](ACTIVITY_PLUGIN.md#google-play-风险)） |
+
+插件模式当前**不支持**，遇到这些先改设计或留在宿主：
+
+- AndroidX / AppCompat / Fragment / Material 作为插件 Activity 的父类或依赖；
+- 插件自带 theme/style/styleable、vector/ripple/9-patch/动画 drawable、locale/night/density 等 qualifier；
+- 插件 Manifest 中声明组件、权限或被系统冷启动的 intent-filter；
+- 热更新替换已加载的插件（新版本在下次冷启动生效）；
+- native so、assets、Java resources。
+
+不支持的输入一律**构建失败**并给出原因，不会生成“能编过但运行错”的产物。
+
+## 1. 角色与流程
+
+```text
+插件开发 ──► 构建 x2cBuildRelease ──► 发布运维：签名 + 上传 CDN + 写配置
+                                                     │
+宿主接入：初始化 SDK ◄── 业务配置接口（宿主自己请求、解析）◄┘
+          └─► X2cPluginManager.applyConfig ──► load ──► 打开插件页面
+```
+
+| 角色 | 负责 | 产出 |
+|---|---|---|
+| 插件开发 | 插件模块、页面、资源 | `codegen-dex.jar` + `activities.json` |
+| 宿主接入 | SDK 初始化、配置对接、入口、主题、图片、混淆 | 能按配置加载插件的宿主 APK |
+| 发布运维 | 签名密钥、发布流水线、版本区间、回滚、监控 | 服务端配置条目 + CDN 文件 |
+
+---
+
+## 2. 插件开发
+
+### 2.1 模块配置
+
+```kotlin
+plugins {
+    id("com.android.library")
+    id("dev.x2c.codegen") version "<x2c 版本>"
+    id("dev.x2c.activity-plugin") version "<x2c 版本>"   // 含 Activity/Service 等组件时
+}
+
+dependencies {
+    // 宿主持有的运行时一律 compileOnly，不能打进插件
+    compileOnly("dev.x2c:x2c-runtime:<x2c 版本>")
+    compileOnly("dev.x2c:x2c-plugin-runtime:<x2c 版本>")
+    compileOnly("dev.x2c:x2c-plugin-base:<x2c 版本>")
+    compileOnly("dev.x2c:x2c-plugin-api:<x2c 版本>")
+    // 可选：共享业务 BaseActivity 所在的工程（见 2.2）
+    compileOnly(project(":business-base"))
+}
+
+x2c {
+    pluginMode.set(true)
+    pluginId.set("com.example.checkout")                 // 全局唯一、长期稳定
+    generatedPackage.set("com.example.checkout.generated") // 同时加载的插件间唯一
+    minApi.set(21)
+    // 有位图时：assetLockFile.set(layout.projectDirectory.file("x2c-assets.lock.json"))
+    // 有自定义 View 时：customViewsFile.set(layout.projectDirectory.file("x2c-custom-views.json"))
+}
+```
+
+插件 Manifest 保持为空（不声明 Activity/Service/Receiver/Provider/主题）。
+
+### 2.2 声明组件
+
+```java
+@X2cPluginActivity(
+        launchMode = PluginLaunchMode.STANDARD,          // STANDARD / SINGLE_TOP / SINGLE_TASK / SINGLE_INSTANCE
+        themeKey = "checkout.light.v1",                  // 宿主主题表中的 key，可省略用默认主题
+        windowProfile = PluginWindowProfile.OPAQUE)      // OPAQUE（默认）或 TRANSLUCENT
+public final class CheckoutActivity extends BusinessBaseActivity { ... }
+
+@X2cPluginService public final class SyncService extends Service { ... }
+@X2cPluginReceiver public final class RefreshReceiver extends BroadcastReceiver { ... }
+@X2cPluginProvider(authority = "com.example.checkout.data")
+public final class CheckoutProvider extends ContentProvider { ... }
+```
+
+- 入口类必须是 `public`、非抽象，且有 public 无参构造；同一插件内的中间父类不需要注解。
+- 宿主和插件共用的业务 BaseActivity：在 base 工程给根类加 `@X2cPluginBase`，插件以 `compileOnly`
+  依赖该工程，构建时只复制被继承的那条父类链。未加注解的宿主 BaseActivity 不能当插件父类。
+- 容量：每种 `windowProfile + launchMode` 组合全进程 8 个不同 Activity；Service 全进程 8 个。
+
+### 2.3 资源与布局
+
+插件代码**不要使用 `R`**，统一通过 `X2cResources`：
+
+```java
+X2cResources res = X2C.resources(CheckoutActivity.class);
+res.setContentView(this, "activity_checkout");
+TextView title = res.requireView(getWindow().getDecorView(), "title", TextView.class);
+title.setText(res.string("order_title", orderNo));
+int color = res.color("brand_primary");
+res.loadImage(bannerView, "checkout_banner");            // 插件位图走 CDN + 宿主图片加载器
+Drawable icon = res.getDrawable(this, "host_only_icon"); // 插件未声明时回退宿主资源
+```
+
+- 插件自己声明的资源优先；插件没有的 string/color/bool/integer/dimen/drawable 回退宿主同名资源。
+- `R2.id` 只能当 View ID 用，不能传给系统 `Resources.getXxx()`。
+- 布局里引用而插件未定义的宿主资源会被自动推断，记录在 `report.json` 的 `inferredHostResources`，
+  宿主缺失时插件加载阶段就会失败。
+
+### 2.4 编写插件 Activity 的规则
+
+插件 Activity 实际运行在宿主的容器 Activity 里，Activity API 由一张代理表管理，表外 API **构建失败**：
+
+- **可以照常重写并调用 `super`**：生命周期、`onActivityResult`、权限回调、`onConfigurationChanged`、
+  `onBackPressed`、`finish()`、触摸/按键（`dispatchTouchEvent`、`onKeyDown/Up` 等）、
+  `onAttachedToWindow`、多窗口/画中画变化、options/context menu 回调。
+- **可以直接调用**（在宿主容器上执行）：`getOnBackInvokedDispatcher`、
+  `shouldShowRequestPermissionRationale`、`startIntentSenderForResult`、`setShowWhenLocked`、
+  `isInMultiWindowMode`、`reportFullyDrawn`、`overrideActivityTransition`、ActionBar、菜单等。
+- **不支持**：`registerActivityLifecycleCallbacks`（改用 `X2C.registerActivityLifecycleCallbacks`）、
+  `getCallingActivity`、基于 Manifest parent 的向上导航、`startActivityIfNeeded`、framework
+  Fragment/Loader、`getLastNonConfigurationInstance`。
+- 确实需要真实 Activity 的地方（大多数三方 SDK、`Dialog` 以外的窗口令牌场景），传
+  `getContainerActivity()`，不要传 `this`。
+- **返回键（重要）**：targetSdk 36 的应用在 Android 16+ 上不再收到 `onBackPressed()`。页面内有可回退
+  状态（详情、全屏、弹层）时，在该状态期间通过 `getOnBackInvokedDispatcher()` 注册
+  `OnBackInvokedCallback`，退出状态时注销，同时保留 `onBackPressed()` 兼容旧系统。参考 fixture 中的
+  `InternalBack`。
+- 退出动画写在 `finish()` 重写里，系统返回也会经过它。
+- 构造函数和字段初始化中不要访问 Context/Window/Resources，放到 `onCreate`。
+- 插件类实现**宿主**接口时，若 minSdk < 24，不要依赖该接口的 Java 8 default 方法（插件 D8 看不到宿主
+  类，无法生成桥接方法），在插件类中显式实现。
+- 跨插件跳转用 `PluginActivityManager.startActivity(context, 目标pluginId, 目标类名)`；同插件内普通
+  显式 Intent 即可。
+
+完整列表见 [ACTIVITY_PLUGIN](ACTIVITY_PLUGIN.md#当前-activity-api)。
+
+### 2.5 构建与自检
+
+```bash
+./gradlew :checkout:x2cBuildRelease -Px2c.pluginMode=true -Px2c.enable=true
+```
+
+产物：`build/outputs/x2c/release/codegen-dex.jar`；报告：`build/reports/x2c/release/report.json`、
+`activities.json`。安装了 AI Skill 时可再运行其 `postcheck.py` 做结构检查。
+
+### 2.6 插件开发检查清单
+
+- [ ] `pluginId`、`generatedPackage` 唯一且稳定；插件 Manifest 为空
+- [ ] X2C 运行时全部 `compileOnly`；无 AndroidX/AppCompat/Material 依赖
+- [ ] 业务代码无 `R.`、`TypedArray`、`getIdentifier`，全部走 `X2cResources`
+- [ ] 入口组件均有注解；`themeKey` 已告知宿主
+- [ ] 页面内返回逻辑已适配 Android 16（`OnBackInvokedCallback`）
+- [ ] 传给三方 SDK 的是 `getContainerActivity()`
+- [ ] `x2cBuildRelease` 通过，`activities.json` 中组件、ABI、themeKey、windowProfile 正确
+- [ ] 把 `inferredHostResources` 和插件调用的宿主类清单交给宿主（用于资源保留和混淆 keep）
+
+---
+
+## 3. 宿主接入
+
+### 3.1 依赖
+
+```kotlin
+dependencies {
+    implementation("dev.x2c:x2c-runtime:<x2c 版本>")
+    implementation("dev.x2c:x2c-plugin-loader:<x2c 版本>")
+    implementation("dev.x2c:x2c-plugin-runtime:<x2c 版本>")
+    implementation("dev.x2c:x2c-plugin-base:<x2c 版本>")
+    implementation(project(":business-base"))   // 若插件使用共享 BaseActivity
+}
+```
+
+整个应用中这几个模块只能各有一份。`x2c-plugin-runtime` 自带 64 个容器 Activity 和 consumer
+混淆规则，无需手写 Manifest。
+
+### 3.2 Application 初始化
+
+```java
+@Override public void onCreate() {
+    super.onCreate();
+    // 1. X2C 与插件 Activity 主题表（加固/壳 SDK 场景放在其就绪之后）
+    X2C.init(this, PluginHostConfig.builder()
+            .defaultActivityTheme(R.style.HostPluginDefault)
+            .activityTheme("checkout.light.v1", R.style.HostPluginCheckout)
+            .build());
+    // 2. 图片加载：桥接宿主的 Glide/Coil 等
+    X2cImages.setLoader(new HostX2cImageLoader());
+    // 3. 监控：转发到宿主的上报通道
+    X2cMonitor.addListener(event -> HostTracker.track(event));
+    X2cMonitor.setAttributeProvider(() -> HostTracker.commonFields());
+    // 4. 插件管理器（只初始化，不加载任何插件）
+    X2cPluginManager.initialize(this, PluginRepository.Config
+            .builder(PublisherKeys.CURRENT, X2cPluginManager.hostVersionCode(this))
+            // .downloader(new OkHttpPluginDownloader(client))  // 可选：复用宿主网络栈
+            .build());
+}
+```
+
+- 主题：插件 Activity 的 `themeKey` 映射到宿主真实 style；style 的窗口结构必须与 `windowProfile`
+  一致（不透明/半透明、无 ActionBar），不一致时启动前就会失败。也可继承
+  `@style/X2cPluginContainer.Opaque` 或 `.Translucent`。
+- 图片：实现 `ImageLoader.load(ImageView, ImageAsset[, ImageLoadListener])`，返回可取消的
+  `ImageRequest`。`ImageAsset` 带 HTTPS 地址、SHA-256、MIME 和字节数，宿主负责校验与缓存。
+- 公钥：`PublisherKeys.CURRENT` 是发布方公钥（见 4.1），只放公钥。
+
+### 3.3 对接配置接口
+
+SDK 不调用配置接口。宿主按自己的协议请求，把每个插件条目转成 `PluginSpec`。推荐服务端直接返回
+签名脚本生成的 `config-entry.json` 结构（见 4.2）：
+
+```java
+void onPluginConfig(JSONArray plugins) throws Exception {   // 任意线程
+    List<PluginSpec> specs = new ArrayList<>();
+    for (int i = 0; i < plugins.length(); i++) {
+        JSONObject p = plugins.getJSONObject(i);
+        specs.add(PluginSpec.builder(
+                        Base64.decode(p.getString("descriptor"), Base64.DEFAULT),
+                        Base64.decode(p.getString("signature"), Base64.DEFAULT),
+                        p.getString("payloadUrl"))
+                .expect(p.getString("pluginId"), p.getLong("versionCode"))
+                .payloadSize(p.optLong("size", -1))
+                .entryClassName(p.optString("entryClass", null))
+                .build());
+    }
+    X2cPluginManager.get().applyConfig(specs, result -> refreshPluginEntrances());
+}
+
+void onPluginConfigTimeout() {          // 仅在请求明确超时后
+    X2cPluginManager.get().applyTimeoutFallback();
+    refreshPluginEntrances();
+}
+```
+
+- 配置返回前不会加载任何插件；超时兜底只复用服务端为**当前宿主版本**确认过的插件，宿主升级后失效。
+- 回调结果中每个插件为 `READY`（可加载）、`PENDING_RESTART`（新版本已下载，下次冷启动生效）或
+  `FAILED`（看 `error.errorCode`）。
+
+### 3.4 入口与路由
+
+```java
+void openCheckout(Context context) {    // 主线程
+    X2cPluginManager manager = X2cPluginManager.get();
+    if (!manager.isLoadable("com.example.checkout")) {
+        showUnavailable();               // 入口置灰或走宿主兜底页
+        return;
+    }
+    try {
+        manager.load("com.example.checkout");
+        PluginActivityManager.startActivity(context, "com.example.checkout",
+                "com.example.checkout.CheckoutActivity");
+    } catch (PluginException e) {
+        showUnavailable();               // 已自动上报 x2c.plugin.load
+    }
+}
+```
+
+系统从最近任务恢复插件页面而插件尚未加载时，容器会自动关闭并上报，用户回到宿主界面。
+
+### 3.5 混淆与资源保留
+
+宿主 R8/资源压缩看不到后发插件的调用，需要：
+
+- 为插件直接调用的宿主类和成员加 keep，例如 `-keep class com.example.host.api.** { *; }`；
+  插件用到的三方库（kotlin-stdlib、Gson 等）也要保留；
+- 插件布局推断出的宿主资源（`inferredHostResources`）和仅按名称访问的主题 style 加 `tools:keep`
+  或静态引用；
+- 使用了 coreLibraryDesugaring 的宿主，插件不要调用 `java.time` 等需要脱糖的 API（插件 D8 不做库脱糖）。
+
+### 3.6 宿主检查清单
+
+- [ ] 五个宿主模块各只有一份；`X2C.init` 只在真实 Application 调用一次
+- [ ] 主题表覆盖所有插件 `themeKey`，窗口结构与 `windowProfile` 一致
+- [ ] 已设置 `X2cImages` 加载器和 `X2cMonitor` 监听器
+- [ ] 配置返回前插件入口不可用；超时只调用 `applyTimeoutFallback()`
+- [ ] 进入插件前 `isLoadable` + `load`；失败有兜底
+- [ ] 插件依赖的宿主 API、三方库、资源和 style 已 keep；release 包（开混淆）实测过
+- [ ] 冷启动、覆盖安装升级、杀进程后从最近任务恢复三条路径实测过
+
+---
+
+## 4. 发布运维
+
+### 4.1 签名密钥（一次性）
+
+```bash
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out publisher.pem   # 私钥：放 CI 密钥库/HSM
+openssl rsa -in publisher.pem -pubout -outform DER | base64                       # 公钥：写入宿主 PublisherKeys
+```
+
+宿主中用 `KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(Base64.decode(公钥)))`
+得到 `PublicKey`。私钥不得进入代码仓库或 APK。
+
+### 4.2 每次发布
+
+```bash
+./gradlew :checkout:x2cBuildRelease -Px2c.pluginMode=true -Px2c.enable=true
+scripts/sign-plugin-payload.sh \
+    --module-dir checkout --variant release \
+    --version-code 12 --version-name 1.4.0 \
+    --private-key "$X2C_PUBLISHER_KEY" \
+    --payload-url "https://cdn.example.com/x2c/checkout/<sha256>.jar" \
+    --entry-class com.example.checkout.CheckoutEntry
+```
+
+输出 `payload.dex.jar`（上传到 `payloadUrl`）和 `config-entry.json`（含 base64 的描述文件与签名，
+由配置接口下发给对应宿主版本）。建议 CDN 地址包含 SHA-256，文件永不覆盖。
+
+不在本仓库内的流水线可以直接用 openssl 生成同样的结果：描述文件为 7 行 UTF-8（每行以 `\n` 结尾）：
+
+```text
+x2c-plugin-v2
+<pluginId>
+<versionCode>
+<versionName>
+<runtimeAbiVersion，来自 activities.json>
+<dependencyClosureSha256，来自 activities.json>
+<codegen-dex.jar 的 SHA-256 小写十六进制>
+```
+
+签名：`openssl dgst -sha256 -sign publisher.pem -out signature descriptor`（SHA256withRSA）。
+
+### 4.3 版本规则
+
+| 场景 | 做法 |
+|---|---|
+| 正常升级 | `versionCode` 严格递增；新版本在用户下次冷启动生效 |
+| 回滚 | 把已知可用的包用**更高的 versionCode** 重新签名下发；客户端拒绝降级 |
+| 停用 | 从该宿主版本的配置中移除插件 |
+| 宿主兼容 | 服务端按宿主 versionCode 下发允许的插件版本区间 |
+| 宿主 ABI 变化 | 插件 `runtimeAbiVersion` 必须与宿主一致；升级 X2C 后插件需重新构建 |
+
+同一个 `versionCode` 永远不能对应不同的包内容，否则客户端以 `VERSION_REUSED` 拒绝。
+
+### 4.4 监控与告警
+
+按 `pluginId + versionCode + errorCode` 聚合 `X2cMonitor` 上报，建议告警：
+
+- `x2c.plugin.load` 失败率、`x2c.plugin.download` 失败率与耗时分位；
+- `SIGNATURE_INVALID`、`DIGEST_MISMATCH`、`VERSION_REUSED`（发布事故或链路被篡改）；
+- `DISK_QUOTA`/`DISK_SPACE`、`x2c.plugin.container.restore`、`x2c.activity.unsupported_api`；
+- 插件版本崩溃率（宿主崩溃平台按插件 ClassLoader/包名归因），超过阈值即执行回滚。
+
+### 4.5 发布检查清单
+
+- [ ] 私钥只在 CI 密钥库/HSM；宿主内置对应公钥
+- [ ] `versionCode` 递增，未复用；`runtimeAbiVersion` 与目标宿主一致
+- [ ] CDN 文件不可变，地址与 `config-entry.json` 一致
+- [ ] 配置按宿主版本区间下发；先灰度小比例
+- [ ] 监控看板与回滚预案就绪
+
+---
+
+## 5. 常见报错速查
+
+| 报错/错误码 | 原因 | 处理 |
+|---|---|---|
+| 构建：`Unsupported Activity API on a plugin Activity` | 调用了代理表外的 Activity API | 换支持的 API，或确有需要时 `getContainerActivity().xxx()` |
+| 构建：`overrides ..., which the host container never forwards` | 重写了容器不转发的回调，永远不会被调用 | 删除重写，逻辑移到支持的回调 |
+| 构建：Unsupported XML / styleable / qualifier / vector | 资源超出插件模式支持范围 | 改写为支持的子集，或该页面留在宿主/普通模式 |
+| 构建：AndroidX / AppCompat / Material | 插件第一阶段不支持 | 使用 framework 组件 |
+| 构建：base class must be packaged / `@X2cPluginBase` | 父类链无法闭合 | 给共享 BaseActivity 加 `@X2cPluginBase`，或继承 `BasePluginActivity` |
+| 运行：`UnsupportedOperationException ... requireFrameworkActivity` | 工具类把插件 Activity 当真实 Activity 调用了表外 API | 传 `getContainerActivity()` |
+| `NOT_CONFIGURED` | 配置未返回、配置未包含该插件，或宿主升级后兜底失效 | 等 `applyConfig` 返回 `READY` 再打开入口 |
+| `PENDING_RESTART` | 进程内已加载旧版本 | 正常现象，下次冷启动生效 |
+| `SIGNATURE_INVALID` | 签名与宿主公钥不匹配或描述文件被改 | 检查发布私钥/宿主公钥是否成对 |
+| `ABI_MISMATCH` | 插件与宿主 X2C 版本不一致 | 用宿主对应的 X2C 版本重新构建插件 |
+| `DOWNGRADE_REJECTED` / `VERSION_REUSED` | 版本号回退或复用 | 回滚也要用更高的 versionCode 重新签名 |
+| `DIGEST_MISMATCH` | 下载内容与描述文件不符 | 检查 CDN 文件是否被替换/截断 |
+| `DOWNLOAD_TIMEOUT` / `DOWNLOAD_IO` / `DOWNLOAD_HTTP` | 网络或 CDN 问题 | 未完成文件会在下次 `applyConfig` 时续传；必要时调整超时配置 |
+| `DISK_QUOTA` / `DISK_SPACE` / `PAYLOAD_TOO_LARGE` | 存储或大小限制 | 按产品调整 `PluginRepository.Config` |
+| `LOAD_FAILED` | 组件注册、主题校验或宿主依赖缺失 | 看异常原因；常见为 themeKey 未注册、宿主类被混淆 |
+| `ClassNotFoundException` / `NoSuchMethodError`（插件运行中） | 宿主缺少插件依赖的类/方法，或被 R8 移除 | 补 keep；服务端版本区间排除不兼容宿主 |
+| 返回键直接退出插件页面 | Android 16 + targetSdk 36 不再回调 `onBackPressed()` | 按 2.4 注册 `OnBackInvokedCallback` |
+| 宿主资源找不到 | 资源被压缩删除或名称不符 | `tools:keep` 或静态引用；核对 `inferredHostResources` |
+
+更多见 AI Skill 的 `references/troubleshooting.md`。
+
+## 6. 用 AI 助手接入
+
+安装 Skill 后使用 [AI 接入提示词](AI_PROMPTS.md) 中的模板，覆盖评估、新建插件、存量页面迁移、
+宿主接入、发布流水线、报错排查和 X2C 升级。

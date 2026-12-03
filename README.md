@@ -2,11 +2,17 @@
 
 当前测试入口为一个 [三合一 Demo APK](docs/DEMO_SUITE.md)：全能力实验室、哔哩哔哩风格首页插件、普通 X2C API 工作台。构建任务：`:fixtures:consumer:assembleDebug`。
 
-Application 共享、宿主初始化、Activity 主题和 ClassLoader 身份约定见 [宿主 Application 契约](docs/HOST_APPLICATION_CONTRACT.md)。当前组件 runtime ABI 为 4，旧载荷需重新构建。
+Application 共享、宿主初始化、Activity 主题和 ClassLoader 身份约定见 [宿主 Application 契约](docs/HOST_APPLICATION_CONTRACT.md)。当前组件 runtime ABI 为 6，旧载荷需重新构建。
 
 将受控 Android library 的一部分 XML/resources 编译为 Java class，并输出可独立消费的 JAR。
 
 当前实现是一个可运行的 strict MVP，而不是对任意 Android 资源系统的无损替代。插件模式遇到未知资源、qualifier、Manifest 组件或未锁定的图片时会失败；普通 AAR 模式会保留并正常合并 Library Manifest。
+
+## 业务接入
+
+- [业务接入指南](docs/INTEGRATION_GUIDE.md)：按插件开发、宿主接入、发布运维分角色的步骤、检查清单和报错速查
+- [AI 接入提示词](docs/AI_PROMPTS.md)：评估、新建插件、存量迁移、宿主接入、发布流水线、排错、升级七类模板
+- 发布签名：`scripts/sign-plugin-payload.sh` 生成描述文件、签名和服务端配置条目
 
 ## 架构与设计
 
@@ -48,6 +54,8 @@ python3 scripts/install-x2c-skill.py --tool codex --tool claude \
 ```text
 使用 $x2c-android-integration 对 :feature 和 :app 做 plugin 模式预检并给出安全接入方案。
 ```
+
+更多场景的完整模板见 [AI 接入提示词](docs/AI_PROMPTS.md)。
 
 ## 编译器结构
 
