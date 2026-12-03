@@ -70,6 +70,10 @@ BaseActivity、AppCompat/FragmentActivity/ComponentActivity 仍会在 Activity �
 无法闭合时构建失败。遗漏入口注解、单个 `windowProfile + launchMode` 超过 8 个、未知组件或不安全
 final API 同样 fail closed。
 
+final API 与 ContentResolver 的改写同时覆盖方法引用：`invokedynamic`（LambdaMetafactory，包括 Kotlin 函数引用）
+的实现 `MethodHandle` 和 `ldc` 常量 `MethodHandle` 与直接调用走同一套判定，可桥接的改为静态 bridge
+句柄，不安全的同样构建期失败。
+
 marker 来自 `x2c-plugin-api`，业务 base project 对它使用 `compileOnly`，不会把 API 打入宿主或插件副本。
 
 第一阶段依赖闭包接受传递 JAR、classes 目录和无资源 Android library classes。Android resources、Java
@@ -137,7 +141,22 @@ bootstrap 反射。
 slot 对 `pluginId/activityClass` 稳定分配。容量是全进程每个 `Profile + launchMode` 8 个，不是每插件各
 8 个；同一组合下第 9 个
 不同目标会明确失败。`standard` 的同一代理 class 仍可由 Android 建立多个实例；其他三种模式依靠不同代理
-class 隔离系统 task 语义。当前不支持热卸载；slot 随应用进程结束统一释放，升级必须进入新进程。
+class 隔离系统 task 语义。当前不支持热卸载，升级必须进入新进程。
+
+进程死亡与容器复用：
+
+- 框架重建的容器（旋转、返回到进程死亡前的页面）会按自身 Intent 重新认领所在 slot，后续启动的其他插件
+  Activity 不会再被分到这个仍存活的容器 class。
+- `singleTask`/`singleInstance` 的容器可能在任务里休眠、跨进程死亡且不被重建，因此它们的 slot 归属持久化在
+  宿主私有 SharedPreferences，容器真正 finish 时释放；应用不再有任何 task（如用户划掉最近任务）时启动即清空。
+- 复用的容器若收到属于其他插件 Activity 的 `onNewIntent`，不会投递给当前 delegate，而是把 slot 固定给当前
+  delegate 后，为目标重新分配容器并启动。
+- 插件未安装、Activity 被升级删除或 Window profile 改变时，系统重建容器不再抛异常形成崩溃循环，而是记录
+  `X2cPluginContainer` 错误日志后 `finish()`。宿主仍应在 `Application.onCreate` 同步安装已选定的载荷。
+
+Intent 与状态的 ClassLoader：插件 Intent extras、`onActivityResult` 的 data 在投递前绑定插件 ClassLoader；插件
+`onSaveInstanceState` 写入独立的嵌套 Bundle（`dev.x2c.plugin.state.PLUGIN`），恢复时先绑定插件 ClassLoader 再交给
+业务，因此插件自定义 `Parcelable` 和自定义 View `SavedState` 可以跨旋转和进程死亡恢复。旧版本保存的扁平状态仍可读取。
 
 ## 当前 Activity API
 

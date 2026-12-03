@@ -117,6 +117,8 @@ Activity 的继承链、生命周期、Window/content、同插件/跨插件跳�
 安全限制：
 
 - 只接受 `START_NOT_STICKY`。`START_STICKY`/`START_REDELIVER_INTENT` 需要进程死亡后的插件重装、route 持久化和 startId 恢复，当前会明确失败；
+- 进程死亡后系统为投递未完成的 start 而重启容器 Service 时，因 route 只存在于进程内，容器记录 `X2cPluginService` 警告并 `stopSelf`，`onBind` 返回 `null`，不会在后台崩溃；
+- 插件 Intent extras 在投递给 `onStartCommand/onBind/onUnbind/onRebind` 前绑定插件 ClassLoader；
 - Android 14+ 使用 foreground Service 前，宿主必须为实际 slot 声明所需 `foregroundServiceType` 和权限；runtime 不会预声明所有敏感类型；
 - `JobService`、`IntentService`、`AccessibilityService`、`VpnService`、`NotificationListenerService`、`FirebaseMessagingService` 等 framework/SDK 驱动的特殊 Service 不属于普通代理协议；继承闭包无法安全转换时构建失败；
 - `process`、`isolatedProcess`、permission 和系统 binding 身份只能来自宿主容器，不能由动态 JAR 新增。

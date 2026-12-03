@@ -1,6 +1,8 @@
 package dev.x2c.runtime;
 
+import android.view.View;
 import android.widget.ImageView;
+import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -12,8 +14,14 @@ import java.util.WeakHashMap;
 public final class X2cImages {
     private static final Object LOCK = new Object();
     private static final Map<String, ImageAsset> ASSETS = new HashMap<String, ImageAsset>();
-    private static final Map<ImageView, ImageRequest> REQUESTS =
-            Collections.synchronizedMap(new WeakHashMap<ImageView, ImageRequest>());
+    /**
+     * Index from a view to its request slot. Both key and value are weak: the slot is strongly
+     * owned by the view itself (as an attach-state listener), so an in-flight or finished request
+     * that references its ImageView can never keep the view, and its Activity, reachable from
+     * this static map. A WeakHashMap whose value references the key would never clear.
+     */
+    private static final Map<ImageView, WeakReference<RequestSlot>> SLOTS =
+            Collections.synchronizedMap(new WeakHashMap<ImageView, WeakReference<RequestSlot>>());
     private static volatile ImageLoader loader;
 
     private X2cImages() {}
@@ -53,23 +61,52 @@ public final class X2cImages {
             ImageLoadListener listener) {
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(listener, "listener");
-        ImageAsset asset = get(moduleName, name);
+        // Cancel first: even if this lookup fails, a previous request must not complete into a
+        // recycled view afterwards.
         cancel(target);
+        ImageAsset asset = get(moduleName, name);
         ImageLoader current = loader;
         if (current == null) {
             throw new IllegalStateException("Install host X2cImages.setLoader(...) before loading CDN images");
         }
-        ImageRequest request = current.load(target, asset, listener);
+        RequestSlot slot = slot(target);
+        TrackedListener tracked = new TrackedListener(slot, listener);
+        ImageRequest request = current.load(target, asset, tracked);
         if (request != null) {
-            REQUESTS.put(target, request);
+            slot.attach(tracked, request);
         }
     }
 
     public static void cancel(ImageView target) {
         Objects.requireNonNull(target, "target");
-        ImageRequest request = REQUESTS.remove(target);
+        RequestSlot slot = existingSlot(target);
+        ImageRequest request = slot == null ? null : slot.take();
         if (request != null) {
             request.cancel();
+        }
+    }
+
+    /** True while the latest request for {@code target} has not completed or been cancelled. */
+    static boolean hasPendingRequest(ImageView target) {
+        RequestSlot slot = existingSlot(target);
+        return slot != null && slot.isPending();
+    }
+
+    private static RequestSlot existingSlot(ImageView target) {
+        WeakReference<RequestSlot> reference = SLOTS.get(target);
+        return reference == null ? null : reference.get();
+    }
+
+    private static RequestSlot slot(ImageView target) {
+        synchronized (SLOTS) {
+            RequestSlot slot = existingSlot(target);
+            if (slot == null) {
+                slot = new RequestSlot();
+                // The view's listener list is the slot's only strong owner.
+                target.addOnAttachStateChangeListener(slot);
+                SLOTS.put(target, new WeakReference<RequestSlot>(slot));
+            }
+            return slot;
         }
     }
 
@@ -81,6 +118,83 @@ public final class X2cImages {
                     iterator.remove();
                 }
             }
+        }
+    }
+
+    /** Latest cancellable request of one view; owned by that view, never by static state. */
+    private static final class RequestSlot implements View.OnAttachStateChangeListener {
+        private ImageRequest request;
+        private TrackedListener owner;
+
+        synchronized void attach(TrackedListener listener, ImageRequest value) {
+            // A loader may complete synchronously inside load(); nothing is pending then.
+            if (listener.isFinished()) return;
+            owner = listener;
+            request = value;
+        }
+
+        synchronized ImageRequest take() {
+            ImageRequest current = request;
+            request = null;
+            owner = null;
+            return current;
+        }
+
+        synchronized void finish(TrackedListener listener) {
+            if (owner == listener) {
+                request = null;
+                owner = null;
+            }
+        }
+
+        synchronized boolean isPending() {
+            return request != null;
+        }
+
+        @Override public void onViewAttachedToWindow(View view) {}
+
+        // Detach is not a cancellation signal: ViewPager/Fragment views detach and reattach
+        // without rebinding, and must still receive their image.
+        @Override public void onViewDetachedFromWindow(View view) {}
+    }
+
+    /** Releases the slot when the host loader reports a terminal callback. */
+    private static final class TrackedListener implements ImageLoadListener {
+        private final RequestSlot slot;
+        private final ImageLoadListener delegate;
+        private volatile boolean finished;
+
+        TrackedListener(RequestSlot slot, ImageLoadListener delegate) {
+            this.slot = slot;
+            this.delegate = delegate;
+        }
+
+        boolean isFinished() {
+            return finished;
+        }
+
+        @Override public void onStart(ImageAsset asset) {
+            delegate.onStart(asset);
+        }
+
+        @Override public void onSuccess(ImageAsset asset) {
+            finish();
+            delegate.onSuccess(asset);
+        }
+
+        @Override public void onFailure(ImageAsset asset, Throwable error) {
+            finish();
+            delegate.onFailure(asset, error);
+        }
+
+        @Override public void onCancelled(ImageAsset asset) {
+            finish();
+            delegate.onCancelled(asset);
+        }
+
+        private void finish() {
+            finished = true;
+            slot.finish(this);
         }
     }
 

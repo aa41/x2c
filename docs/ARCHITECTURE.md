@@ -332,6 +332,11 @@ Gradle 插件只消费 lock，不读取上传凭据、不主动访问网络。�
 
 normal 模式保留 bitmap，由宿主 `Resources` 同步解析为 Drawable。双模式自定义 View 可以为同名 setter 分别提供 `ImageAsset` 和 `Drawable` overload。
 
+`X2cImages` 记录每个 ImageView 最近一次请求以便取消和重绑。请求槽由 View 自身持有（注册为 attach-state
+listener），静态索引的 key 和 value 都是弱引用，因此一个永远不回调完成的请求也不会让 ImageView 及其 Activity
+常驻内存；宿主 loader 返回的匿名 request 在 View 存活期间仍可被取消。终态回调（success/failure/cancelled）
+会释放请求槽，旧请求晚到的回调不会误释放新请求。detach 不视为取消信号。
+
 ## 6. 动态插件运行时
 
 ![X2C 插件安装与运行时序列](../diagram/x2c-architecture/runtime-sequence.svg)

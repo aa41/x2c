@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.os.Bundle;
+import android.util.Log;
 import dev.x2c.runtime.PluginThemeRegistry;
 import dev.x2c.runtime.X2cActivityLifecycle;
 
@@ -15,16 +16,35 @@ import dev.x2c.runtime.X2cActivityLifecycle;
 @SuppressLint("MissingSuperCall") // The plugin root calls the matching superOn* method exactly once.
 public abstract class PluginContainerActivity extends Activity
         implements X2cActivityLifecycle.ActivitySource {
+    private static final String TAG = "X2cPluginContainer";
     private PluginActivity pluginActivity;
     private boolean pluginThemeActive;
     private Resources.Theme bootstrapTheme;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
-        activatePluginTheme(PluginActivityManager.resolveActivityTheme(
-                getIntent(), isTranslucentContainer()));
-        pluginActivity = PluginActivityManager.createDelegate(this, getIntent());
+        PluginActivity delegate;
+        try {
+            activatePluginTheme(PluginActivityManager.resolveActivityTheme(
+                    getIntent(), isTranslucentContainer()));
+            delegate = PluginActivityManager.createDelegate(this, getIntent());
+        } catch (RuntimeException unavailable) {
+            // The framework recreates containers from Recents or after process death. If the
+            // plugin is not installed (yet), or an upgrade removed/changed this Activity, crashing
+            // here would crash again on every restore. Close the stale container instead.
+            Log.e(TAG, "Cannot restore plugin Activity; finishing " + getClass().getName(),
+                    unavailable);
+            super.onCreate(null);
+            finish();
+            return;
+        }
+        pluginActivity = delegate;
         X2cActivityLifecycle.dispatchPluginActivityPreCreated(this, savedInstanceState);
-        pluginActivity.performCreate(savedInstanceState);
+        delegate.performCreate(pluginState(savedInstanceState));
+    }
+
+    private Bundle pluginState(Bundle containerState) {
+        return PluginActivityManager.pluginState(
+                containerState, pluginActivity.getClass().getClassLoader());
     }
 
     /** Stable business instance, including during native post-destroyed callbacks. */
@@ -68,34 +88,63 @@ public abstract class PluginContainerActivity extends Activity
     }
 
     @Override protected void onStart() {
-        requirePlugin().performStart();
+        if (pluginActivity == null) {
+            super.onStart();
+        } else {
+            pluginActivity.performStart();
+        }
     }
 
     @Override protected void onRestart() {
-        requirePlugin().performRestart();
+        if (pluginActivity == null) {
+            super.onRestart();
+        } else {
+            pluginActivity.performRestart();
+        }
     }
 
     @Override protected void onPostCreate(Bundle savedInstanceState) {
-        requirePlugin().performPostCreate(savedInstanceState);
+        if (pluginActivity == null) {
+            super.onPostCreate(savedInstanceState);
+        } else {
+            pluginActivity.performPostCreate(pluginState(savedInstanceState));
+        }
     }
 
     @Override protected void onResume() {
-        requirePlugin().performResume();
+        if (pluginActivity == null) {
+            super.onResume();
+        } else {
+            pluginActivity.performResume();
+        }
     }
 
     @Override protected void onPostResume() {
-        requirePlugin().performPostResume();
+        if (pluginActivity == null) {
+            super.onPostResume();
+        } else {
+            pluginActivity.performPostResume();
+        }
     }
 
     @Override protected void onPause() {
-        requirePlugin().performPause();
+        if (pluginActivity == null) {
+            super.onPause();
+        } else {
+            pluginActivity.performPause();
+        }
     }
 
     @Override protected void onStop() {
-        requirePlugin().performStop();
+        if (pluginActivity == null) {
+            super.onStop();
+        } else {
+            pluginActivity.performStop();
+        }
     }
 
     @Override protected void onDestroy() {
+        if (isFinishing()) PluginActivityManager.releaseContainer(this, getIntent());
         if (pluginActivity != null) {
             pluginActivity.performDestroy();
         } else {
@@ -104,38 +153,78 @@ public abstract class PluginContainerActivity extends Activity
     }
 
     @Override protected void onNewIntent(Intent intent) {
+        if (pluginActivity == null) {
+            super.onNewIntent(intent);
+            return;
+        }
+        if (!PluginActivityManager.targetsDelegate(pluginActivity, intent)) {
+            // A reused singleTop/singleTask/singleInstance container received an Intent for a
+            // different plugin Activity (stale slot after process death). Never hand it to the
+            // hosted delegate; relaunch the intended target in its own container instead.
+            PluginActivityManager.redirectMisroutedIntent(this, pluginActivity, intent);
+            return;
+        }
         setIntent(intent);
-        PluginActivity current = requirePlugin();
-        current.performNewIntent(PluginActivityManager.requirePluginIntent(intent));
+        pluginActivity.performNewIntent(PluginActivityManager.requirePluginIntent(intent));
     }
 
     @Override protected void onSaveInstanceState(Bundle outState) {
-        requirePlugin().performSaveInstanceState(outState);
+        if (pluginActivity == null) {
+            super.onSaveInstanceState(outState);
+            return;
+        }
+        Bundle pluginState = new Bundle(pluginActivity.getClass().getClassLoader());
+        pluginActivity.performSaveInstanceState(pluginState);
+        outState.putBundle(PluginActivityManager.STATE_PLUGIN, pluginState);
     }
 
     @Override protected void onRestoreInstanceState(Bundle savedInstanceState) {
-        requirePlugin().performRestoreInstanceState(savedInstanceState);
+        if (pluginActivity == null) {
+            super.onRestoreInstanceState(savedInstanceState);
+        } else {
+            pluginActivity.performRestoreInstanceState(pluginState(savedInstanceState));
+        }
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        requirePlugin().performActivityResult(requestCode, resultCode, data);
+        if (pluginActivity == null) {
+            super.onActivityResult(requestCode, resultCode, data);
+            return;
+        }
+        if (data != null) data.setExtrasClassLoader(pluginActivity.getClass().getClassLoader());
+        pluginActivity.performActivityResult(requestCode, resultCode, data);
     }
 
     @Override public void onRequestPermissionsResult(
             int requestCode, String[] permissions, int[] grantResults) {
-        requirePlugin().performRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (pluginActivity != null) {
+            pluginActivity.performRequestPermissionsResult(
+                    requestCode, permissions, grantResults);
+        }
     }
 
     @Override public void onConfigurationChanged(Configuration newConfig) {
-        requirePlugin().performConfigurationChanged(newConfig);
+        if (pluginActivity == null) {
+            super.onConfigurationChanged(newConfig);
+        } else {
+            pluginActivity.performConfigurationChanged(newConfig);
+        }
     }
 
     @Override public void onLowMemory() {
-        requirePlugin().performLowMemory();
+        if (pluginActivity == null) {
+            super.onLowMemory();
+        } else {
+            pluginActivity.performLowMemory();
+        }
     }
 
     @Override public void onTrimMemory(int level) {
-        requirePlugin().performTrimMemory(level);
+        if (pluginActivity == null) {
+            super.onTrimMemory(level);
+        } else {
+            pluginActivity.performTrimMemory(level);
+        }
     }
 
     @Override public void onContentChanged() {
@@ -171,7 +260,11 @@ public abstract class PluginContainerActivity extends Activity
     }
 
     @Override public void onBackPressed() {
-        requirePlugin().onBackPressed();
+        if (pluginActivity == null) {
+            super.onBackPressed();
+        } else {
+            pluginActivity.onBackPressed();
+        }
     }
 
     final void performSystemBack() {
@@ -211,13 +304,6 @@ public abstract class PluginContainerActivity extends Activity
     final void superOnUserLeaveHint() { super.onUserLeaveHint(); }
 
     abstract boolean isTranslucentContainer();
-
-    private PluginActivity requirePlugin() {
-        if (pluginActivity == null) {
-            throw new IllegalStateException("Plugin delegate has not been created");
-        }
-        return pluginActivity;
-    }
 }
 
 abstract class OpaquePluginContainerActivity extends PluginContainerActivity {

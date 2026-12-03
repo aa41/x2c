@@ -45,8 +45,16 @@ val runtimeLifecycleTest by tasks.registering(JavaExec::class) {
     mainClass.set("dev.x2c.runtime.ActivityLifecycleRegistryTest")
 }
 
+val runtimeImageTest by tasks.registering(JavaExec::class) {
+    group = "verification"
+    dependsOn(compileLifecycleTest)
+    classpath = files(compileLifecycleTest.flatMap { it.destinationDirectory }) +
+        sourceSets.main.get().output
+    mainClass.set("dev.x2c.runtime.X2cImagesTest")
+}
+
 tasks.check {
-    dependsOn(runtimeCoreTest, runtimeLifecycleTest)
+    dependsOn(runtimeCoreTest, runtimeLifecycleTest, runtimeImageTest)
 }
 
 publishing {

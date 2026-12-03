@@ -6,6 +6,7 @@ import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** Converts validated model values into deterministic Java source expressions. */
 final class JavaExpressions {
@@ -144,8 +145,17 @@ final class JavaExpressions {
         return result.append('"').toString();
     }
 
+    /**
+     * Full {@link java.util.Formatter} syntax: {@code %[argument_index$][flags][width][.precision]
+     * conversion}, including date/time ({@code %tY}), {@code %%} and {@code %n}. Android's
+     * {@code getString(id, args)} formats whenever arguments are supplied, so a literal
+     * {@code %%} must also take the formatting path to be unescaped.
+     */
+    private static final Pattern FORMAT_SPECIFIER = Pattern.compile(
+            "%(?:\\d+\\$|<)?[-#+ 0,(]*\\d*(?:\\.\\d+)?(?:[tT][a-zA-Z]|[a-zA-Z%])");
+
     static boolean containsFormatSpecifier(String value) {
-        return value.matches(".*%(?:\\d+\\$)?[a-zA-Z].*");
+        return FORMAT_SPECIFIER.matcher(value).find();
     }
 
     static String floatLiteral(String value) {

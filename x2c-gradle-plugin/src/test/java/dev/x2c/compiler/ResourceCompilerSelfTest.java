@@ -26,6 +26,14 @@ public final class ResourceCompilerSelfTest {
         tests::compilesValuesShapeAndLayoutDeterministically);
     tests.run("decodesAndroidTextEscapes", tests::decodesAndroidTextEscapes);
     tests.run("rejectsUnknownAndroidTextEscape", tests::rejectsUnknownAndroidTextEscape);
+    tests.run("processesStringWhitespaceAndQuotesLikeAapt2", tests::processesStringWhitespaceAndQuotesLikeAapt2);
+    tests.run("rejectsUnescapedApostrophe", tests::rejectsUnescapedApostrophe);
+    tests.run("detectsFullFormatterSyntax", tests::detectsFullFormatterSyntax);
+    tests.run("emitsInputTypeClassBits", tests::emitsInputTypeClassBits);
+    tests.run("appliesBackgroundBeforePadding", tests::appliesBackgroundBeforePadding);
+    tests.run("followsAndroidPaddingPrecedence", tests::followsAndroidPaddingPrecedence);
+    tests.run("followsAndroidMarginPrecedence", tests::followsAndroidMarginPrecedence);
+    tests.run("rollsBackPartialModuleRegistration", tests::rollsBackPartialModuleRegistration);
     tests.run("generatesStableSyntheticIdsAndR2", tests::generatesStableSyntheticIdsAndR2);
     tests.run(
         "namespacesSyntheticViewIdsForAndroidApis",
@@ -109,7 +117,7 @@ public final class ResourceCompilerSelfTest {
     tests.run("verifiesBitmapDigestAgainstLock", tests::verifiesBitmapDigestAgainstLock);
     tests.run("rejectsManifestComponents", tests::rejectsManifestComponents);
     tests.run("allowsManifestComponentsInNormalMode", tests::allowsManifestComponentsInNormalMode);
-    System.out.println("ResourceCompilerSelfTest: 52 tests passed");
+    System.out.println("ResourceCompilerSelfTest: 60 tests passed");
   }
 
   private void run(String name, ThrowingRunnable test) throws Exception {
@@ -191,6 +199,7 @@ public final class ResourceCompilerSelfTest {
         layout.contains("private static int dp("),
         "Generated layouts must not contain unused helpers");
     assertContains(Files.readString(first.resolve("report/report.json")), "\"unsupported=0\"");
+    assertGeneratedSourcesCompile(first.resolve("src"));
   }
 
   private void decodesAndroidTextEscapes() throws Exception {
@@ -222,6 +231,7 @@ public final class ResourceCompilerSelfTest {
         "public static final String escaped = \"first\\nsecond\\tpath\\\\tail\";");
     assertContains(
         Files.readString(generated.resolve("X2cLayouts.java")), ".setText(\"alpha\\nbeta\");");
+    assertGeneratedSourcesCompile();
   }
 
   private void rejectsUnknownAndroidTextEscape() throws Exception {
@@ -241,6 +251,352 @@ public final class ResourceCompilerSelfTest {
     assertContains(
         expectFailure(() -> compile(res, null)).getMessage(),
         "Unsupported Android text escape sequence: \\x");
+  }
+
+  private void processesStringWhitespaceAndQuotesLikeAapt2() throws Exception {
+    Path res = temporaryDirectory.resolve("res");
+    write(
+        res.resolve("values/strings.xml"),
+        """
+        <resources>
+            <string name="collapsed">
+                Hello
+                   world\t again   </string>
+            <string name="quoted">"  keep  spaces "</string>
+            <string name="mixed">a "  b" c</string>
+            <string name="escaped_apostrophe">Don\\'t</string>
+            <string name="quoted_apostrophe">"Don't"</string>
+            <string name="escaped_space">\\u0020lead\\u0020</string>
+            <string name="escaped_newline">  one\\n  two  </string>
+            <string-array name="items">
+                <item>  first   item </item>
+                <item>"  second"</item>
+            </string-array>
+            <plurals name="count">
+                <item quantity="other">  %d   items </item>
+            </plurals>
+        </resources>
+        """);
+    compile(res, null);
+    String values =
+        Files.readString(temporaryDirectory.resolve("generated/sample/generated/X2cValues.java"));
+    assertContains(values, "String collapsed = \"Hello world again\";");
+    assertContains(values, "String quoted = \"  keep  spaces \";");
+    assertContains(values, "String mixed = \"a   b c\";");
+    assertContains(values, "String escaped_apostrophe = \"Don't\";");
+    assertContains(values, "String quoted_apostrophe = \"Don't\";");
+    assertContains(values, "String escaped_space = \" lead \";");
+    assertContains(values, "String escaped_newline = \"one\\n two\";");
+    assertContains(values, "\"first item\"");
+    assertContains(values, "\"  second\"");
+    assertContains(values, "\"%d items\"");
+    assertGeneratedSourcesCompile();
+  }
+
+  private void rejectsUnescapedApostrophe() throws Exception {
+    Path res = temporaryDirectory.resolve("res");
+    write(
+        res.resolve("values/strings.xml"),
+        """
+        <resources>
+            <string name="bad">Don't</string>
+        </resources>
+        """);
+    assertContains(
+        expectFailure(() -> compile(res, null)).getMessage(), "Unescaped apostrophe");
+  }
+
+  private void detectsFullFormatterSyntax() throws Exception {
+    Path res = temporaryDirectory.resolve("res");
+    write(
+        res.resolve("values/strings.xml"),
+        """
+        <resources>
+            <string name="precision">Price: %.2f</string>
+            <string name="grouping">Total %,d</string>
+            <string name="width">[%5s]</string>
+            <string name="left">[%-3d]</string>
+            <string name="positional">%1$s and %2$.1f</string>
+            <string name="multiline">line\\n%s</string>
+            <string name="date">%tY</string>
+            <string name="percent">100%%</string>
+            <string name="plain">50 percent</string>
+        </resources>
+        """);
+    for (boolean pluginMode : new boolean[] {true, false}) {
+      deleteTree(temporaryDirectory.resolve("generated"));
+      compile(res, null, null, pluginMode);
+      String values =
+          Files.readString(temporaryDirectory.resolve("generated/sample/generated/X2cValues.java"));
+      for (String name :
+          List.of("precision", "grouping", "width", "left", "positional", "multiline", "date",
+              "percent")) {
+        assertContains(values, "public static String format_" + name + "(Object... args)");
+      }
+      assertNotContains(values, "format_plain");
+      assertGeneratedSourcesCompile();
+    }
+  }
+
+  private void emitsInputTypeClassBits() throws Exception {
+    Path res = temporaryDirectory.resolve("res");
+    write(
+        res.resolve("layout/screen.xml"),
+        """
+        <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+            <EditText
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="textMultiLine" />
+            <EditText
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="numberDecimal|numberSigned" />
+        </LinearLayout>
+        """);
+    compile(res, null);
+    String layouts =
+        Files.readString(temporaryDirectory.resolve("generated/sample/generated/X2cLayouts.java"));
+    assertContains(layouts, "InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE");
+    assertContains(layouts, "InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL");
+    assertContains(layouts, "InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_SIGNED");
+    assertGeneratedSourcesCompile();
+  }
+
+  private void appliesBackgroundBeforePadding() throws Exception {
+    Path res = temporaryDirectory.resolve("res");
+    write(
+        res.resolve("drawable/padded.xml"),
+        """
+        <shape xmlns:android="http://schemas.android.com/apk/res/android">
+            <solid android:color="#FF000000" />
+            <padding android:left="9dp" android:top="9dp" android:right="9dp" android:bottom="9dp" />
+        </shape>
+        """);
+    write(
+        res.resolve("layout/screen.xml"),
+        """
+        <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/padded"
+            android:padding="0dp" />
+        """);
+    compile(res, null);
+    String layouts =
+        Files.readString(temporaryDirectory.resolve("generated/sample/generated/X2cLayouts.java"));
+    assertBefore(layouts, "view0.setBackground(", "view0.setPadding(");
+    assertGeneratedSourcesCompile();
+  }
+
+  private void followsAndroidPaddingPrecedence() throws Exception {
+    Path res = temporaryDirectory.resolve("res");
+    write(
+        res.resolve("layout/screen.xml"),
+        """
+        <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+            <View
+                android:layout_width="1px"
+                android:layout_height="1px"
+                android:padding="8px"
+                android:paddingTop="1px" />
+            <Button
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingTop="4px" />
+            <View
+                android:layout_width="1px"
+                android:layout_height="1px"
+                android:padding="8px"
+                android:paddingStart="2px" />
+        </LinearLayout>
+        """);
+    compile(res, null);
+    String layouts =
+        Files.readString(temporaryDirectory.resolve("generated/sample/generated/X2cLayouts.java"));
+    // `padding` beats the absolute individual sides.
+    assertContains(
+        layouts,
+        "view1.setPadding(Math.round(8.0f), Math.round(8.0f), Math.round(8.0f), Math.round(8.0f));");
+    // Undeclared sides keep the widget/background padding instead of being reset to 0.
+    assertContains(
+        layouts,
+        "view2.setPadding(view2.getPaddingLeft(), Math.round(4.0f), view2.getPaddingRight(),"
+            + " view2.getPaddingBottom());");
+    // paddingStart still overrides the horizontal start side.
+    assertContains(
+        layouts,
+        "view3.setPaddingRelative(Math.round(2.0f), view3.getPaddingTop(), view3.getPaddingEnd(),"
+            + " view3.getPaddingBottom());");
+    assertBefore(layouts, "view3.setPadding(", "view3.setPaddingRelative(");
+    assertGeneratedSourcesCompile();
+  }
+
+  private void followsAndroidMarginPrecedence() throws Exception {
+    Path res = temporaryDirectory.resolve("res");
+    write(
+        res.resolve("values/dimens.xml"),
+        """
+        <resources>
+            <dimen name="gap">6px</dimen>
+        </resources>
+        """);
+    write(
+        res.resolve("layout/screen.xml"),
+        """
+        <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+            <View
+                android:layout_width="1px"
+                android:layout_height="1px"
+                android:layout_margin="8px"
+                android:layout_marginTop="1px"
+                android:layout_marginStart="2px" />
+            <View
+                android:layout_width="1px"
+                android:layout_height="1px"
+                android:layout_margin="-4px"
+                android:layout_marginTop="3px" />
+            <View
+                android:layout_width="1px"
+                android:layout_height="1px"
+                android:layout_margin="@dimen/gap"
+                android:layout_marginBottom="5px" />
+        </LinearLayout>
+        """);
+    compile(res, null);
+    String layouts =
+        Files.readString(temporaryDirectory.resolve("generated/sample/generated/X2cLayouts.java"));
+    // A non-negative layout_margin wins over every individual margin, including start/end.
+    assertContains(
+        layouts,
+        "view1Params.setMargins(Math.round(8.0f), Math.round(8.0f), Math.round(8.0f),"
+            + " Math.round(8.0f));");
+    assertNotContains(layouts, "view1Params.setMarginStart(");
+    // A negative layout_margin is ignored, like MarginLayoutParams(Context, AttributeSet).
+    assertContains(
+        layouts,
+        "view2Params.setMargins(Math.round(0.0f), Math.round(3.0f), Math.round(0.0f),"
+            + " Math.round(0.0f));");
+    // References are resolved at runtime and keep the same precedence.
+    assertContains(layouts, "int view3ParamsMargin = ");
+    assertContains(layouts, "if (view3ParamsMargin >= 0) {");
+    assertContains(layouts, "} else {");
+    assertGeneratedSourcesCompile();
+  }
+
+  private void rollsBackPartialModuleRegistration() throws Exception {
+    Path res = temporaryDirectory.resolve("res");
+    write(
+        res.resolve("layout/screen.xml"),
+        """
+        <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+        """);
+    for (boolean pluginMode : new boolean[] {true, false}) {
+      deleteTree(temporaryDirectory.resolve("generated"));
+      compile(res, null, null, pluginMode);
+      String module =
+          Files.readString(temporaryDirectory.resolve("generated/sample/generated/X2cModule.java"));
+      assertBefore(module, "X2C.registerResourceProvider(NAME, created);", "registered = true;");
+      assertBefore(module, "registered = true;", "X2C.registerLayout(NAME, \"screen\"");
+      assertBefore(
+          module, "X2C.registerLayout(NAME, \"screen\"", "catch (RuntimeException | Error failure)");
+      assertContains(module, "if (registered) X2C.unregisterModule(NAME);");
+      assertBefore(module, "throw failure;", "initialized = true;");
+      assertGeneratedSourcesCompile();
+    }
+  }
+
+  /**
+   * Compiles every generated source together with the x2c-runtime sources against android.jar,
+   * so emitted Java is verified by javac rather than only by string assertions.
+   */
+  private void assertGeneratedSourcesCompile() throws Exception {
+    assertGeneratedSourcesCompile(temporaryDirectory.resolve("generated"));
+  }
+
+  private void assertGeneratedSourcesCompile(Path generatedRoot) throws Exception {
+    Path androidJar = androidJar();
+    if (androidJar == null) {
+      System.out.println("  (skipped generated-source compilation: Android SDK not found)");
+      return;
+    }
+    Path runtimeSources = runtimeSourceRoot();
+    List<Path> sources = new java.util.ArrayList<>();
+    try (var paths = Files.walk(generatedRoot)) {
+      paths.filter(path -> path.toString().endsWith(".java")).sorted().forEach(sources::add);
+    }
+    try (var paths = Files.walk(runtimeSources)) {
+      paths.filter(path -> path.toString().endsWith(".java")).sorted().forEach(sources::add);
+    }
+    Path classes = temporaryDirectory.resolve("generated-classes");
+    Files.createDirectories(classes);
+    List<String> arguments = new java.util.ArrayList<>(List.of(
+        "-d", classes.toString(),
+        "--release", "8",
+        "-classpath", androidJar.toString(),
+        "-proc:none", "-nowarn", "-Xlint:none", "-encoding", "UTF-8"));
+    for (Path source : sources) arguments.add(source.toString());
+    var compiler = ToolProvider.getSystemJavaCompiler();
+    if (compiler == null) throw new AssertionError("Tests require a JDK Java compiler");
+    var errors = new java.io.ByteArrayOutputStream();
+    int result = compiler.run(null, null, errors, arguments.toArray(new String[0]));
+    if (result != 0) {
+      throw new AssertionError(
+          "Generated sources do not compile:\n" + errors.toString(StandardCharsets.UTF_8));
+    }
+  }
+
+  private static Path runtimeSourceRoot() {
+    for (Path candidate :
+        List.of(
+            Path.of("../x2c-runtime/src/main/java"), Path.of("x2c-runtime/src/main/java"))) {
+      if (Files.isDirectory(candidate)) return candidate.toAbsolutePath().normalize();
+    }
+    throw new AssertionError("Cannot locate x2c-runtime sources from " + Path.of("").toAbsolutePath());
+  }
+
+  private static Path androidJar() throws IOException {
+    List<Path> roots = new java.util.ArrayList<>();
+    for (String variable : List.of("ANDROID_HOME", "ANDROID_SDK_ROOT")) {
+      String value = System.getenv(variable);
+      if (value != null && !value.isBlank()) roots.add(Path.of(value));
+    }
+    for (Path properties :
+        List.of(Path.of("../local.properties"), Path.of("local.properties"))) {
+      if (!Files.isRegularFile(properties)) continue;
+      var loaded = new java.util.Properties();
+      try (var input = Files.newInputStream(properties)) {
+        loaded.load(input);
+      }
+      String sdk = loaded.getProperty("sdk.dir");
+      if (sdk != null && !sdk.isBlank()) roots.add(Path.of(sdk));
+    }
+    roots.add(Path.of(System.getProperty("user.home"), "Library/Android/sdk"));
+    roots.add(Path.of(System.getProperty("user.home"), "Android/Sdk"));
+    for (Path root : roots) {
+      Path platforms = root.resolve("platforms");
+      if (!Files.isDirectory(platforms)) continue;
+      try (var entries = Files.list(platforms)) {
+        Path best =
+            entries
+                .filter(path -> path.getFileName().toString().matches("android-\\d+"))
+                .filter(path -> Files.isRegularFile(path.resolve("android.jar")))
+                .max(
+                    Comparator.comparingInt(
+                        path -> Integer.parseInt(path.getFileName().toString().substring(8))))
+                .orElse(null);
+        if (best != null) return best.resolve("android.jar");
+      }
+    }
+    return null;
   }
 
   private void generatesStableSyntheticIdsAndR2() throws Exception {
@@ -378,6 +734,7 @@ public final class ResourceCompilerSelfTest {
     assertFalse(
         Files.exists(generated.resolve("X2C.java")),
         "The generated X2C facade duplicates the host-owned runtime API");
+    assertGeneratedSourcesCompile();
   }
 
   private void generatesAutomaticModuleBootstrap() throws Exception {
@@ -499,6 +856,7 @@ public final class ResourceCompilerSelfTest {
     assertContains(r2, "public static final int panel = 0x73");
     assertContains(r2, "public static final int labels = 0x77");
     assertFalse(r2.contains("getIdentifier("), "Plugin R2 must not use host resource lookup");
+    assertGeneratedSourcesCompile();
   }
 
   private void generatesHostBackedR2() throws Exception {
@@ -576,6 +934,7 @@ public final class ResourceCompilerSelfTest {
     assertContains(
         Files.readString(temporaryDirectory.resolve("report/report.json")),
         "\"mode\": \"HOST_RESOURCE_IDS\"");
+    assertGeneratedSourcesCompile();
   }
 
   private void rejectsUndeclaredSyntheticId() throws Exception {
@@ -639,6 +998,7 @@ public final class ResourceCompilerSelfTest {
     assertContains(layout, "TableLayout.LayoutParams");
     assertContains(layout, "TableRow.LayoutParams");
     assertContains(layout, "RadioGroup.LayoutParams");
+    assertGeneratedSourcesCompile();
   }
 
   private void compilesExtendedValuesAndDrawables() throws Exception {
@@ -709,6 +1069,7 @@ public final class ResourceCompilerSelfTest {
     assertContains(drawables, "drawable.setEnterFadeDuration(90)");
     assertContains(drawables, "LayerDrawable drawable");
     assertContains(colorStates, "ColorStateList interactive()");
+    assertGeneratedSourcesCompile();
   }
 
   private void rejectsRingSizingBelowApi29() throws Exception {
@@ -872,6 +1233,7 @@ public final class ResourceCompilerSelfTest {
     assertContains(layout, "view2Params.setMargins(Math.round(TypedValue.applyDimension(");
     assertNotContains(layout, "must_be_ignored");
     assertNotContains(layout, "also_ignored");
+    assertGeneratedSourcesCompile();
   }
 
   private void rejectsUnsupportedIncludeAttribute() throws Exception {
@@ -931,6 +1293,7 @@ public final class ResourceCompilerSelfTest {
     assertContains(layout, "view0Params.gravity = Gravity.CENTER");
     assertContains(layout, "view0Params.setMargins(Math.round(TypedValue.applyDimension(");
     assertContains(layout, "view0.setLayoutParams(view0Params)");
+    assertGeneratedSourcesCompile();
   }
 
   private void rejectsCyclicLayoutIncludes() throws Exception {
@@ -1050,6 +1413,7 @@ public final class ResourceCompilerSelfTest {
         Files.readString(temporaryDirectory.resolve("generated/sample/generated/X2cModule.java"));
     assertContains(module, "created.getIdentifier(\"string\", \"host_title\")");
     assertContains(module, "created.getIdentifier(\"drawable\", \"host_panel\")");
+    assertGeneratedSourcesCompile();
   }
 
   private void emitsRuntimeHostBooleanRules() throws Exception {
@@ -1461,6 +1825,7 @@ public final class ResourceCompilerSelfTest {
     assertContains(
         Files.readString(temporaryDirectory.resolve("report/report.json")),
         "\"selectorDrawables\": 1");
+    assertGeneratedSourcesCompile();
   }
 
   private void rejectsBitmapInsideDrawableSelector() throws Exception {
@@ -1518,6 +1883,7 @@ public final class ResourceCompilerSelfTest {
         "context.getResources().getDrawable(X2cModule.identifier(\"drawable\", \"icon\"),"
             + " context.getTheme())");
     assertNotContains(layout, "X2cDrawables.icon(context)");
+    assertGeneratedSourcesCompile();
   }
 
   private void prefersPluginDrawableOverHostFallback() throws Exception {

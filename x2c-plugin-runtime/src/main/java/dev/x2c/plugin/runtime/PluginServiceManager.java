@@ -222,7 +222,16 @@ public final class PluginServiceManager {
     static Intent requirePluginIntent(Intent containerIntent) {
         if (containerIntent == null) return new Intent();
         Intent result = containerIntent.getParcelableExtra(EXTRA_PLUGIN_INTENT);
-        return result == null ? new Intent() : result;
+        if (result == null) return new Intent();
+        // Nested extras are still parcelled; bind them to the plugin loader before first access
+        // so plugin Parcelables resolve instead of failing against the boot ClassLoader.
+        String pluginId = containerIntent.getStringExtra(EXTRA_PLUGIN_ID);
+        PluginComponentRegistry registry;
+        synchronized (LOCK) {
+            registry = pluginId == null ? null : PLUGINS.get(pluginId);
+        }
+        if (registry != null) result.setExtrasClassLoader(registry.getClass().getClassLoader());
+        return result;
     }
 
     private static ComponentName start(

@@ -4,21 +4,38 @@ import android.app.Service;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.os.IBinder;
+import android.util.Log;
 
 /** Real manifest Service that owns the framework token and forwards to one plugin delegate. */
 public abstract class PluginContainerService extends Service {
+    private static final String TAG = "X2cPluginService";
     private PluginService pluginService;
 
     @Override public void onCreate() {
         super.onCreate();
-        pluginService = PluginServiceManager.createDelegate(this);
-        pluginService.performCreate();
-        PluginServiceManager.containerCreated(this, pluginService);
+        PluginService delegate;
+        try {
+            delegate = PluginServiceManager.createDelegate(this);
+        } catch (RuntimeException unavailable) {
+            // The framework may restart this container after process death to deliver pending
+            // starts. Routes are process-local, so there is no plugin to forward to: stop instead
+            // of crashing the host in the background.
+            Log.w(TAG, "Plugin Service route unavailable; stopping " + getClass().getName(),
+                    unavailable);
+            return;
+        }
+        pluginService = delegate;
+        delegate.performCreate();
+        PluginServiceManager.containerCreated(this, delegate);
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (pluginService == null) {
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
         if (intent == null) return START_NOT_STICKY;
-        PluginService delegate = requirePlugin();
+        PluginService delegate = pluginService;
         PluginServiceManager.verifyTarget(delegate, intent);
         int result = delegate.performStartCommand(
                 PluginServiceManager.requirePluginIntent(intent), flags, startId);
@@ -31,17 +48,21 @@ public abstract class PluginContainerService extends Service {
     }
 
     @Override public IBinder onBind(Intent intent) {
-        PluginService delegate = requirePlugin();
+        PluginService delegate = pluginService;
+        if (delegate == null) return null;
         PluginServiceManager.verifyTarget(delegate, intent);
         return delegate.performBind(PluginServiceManager.requirePluginIntent(intent));
     }
 
     @Override public boolean onUnbind(Intent intent) {
-        return requirePlugin().performUnbind(PluginServiceManager.requirePluginIntent(intent));
+        return pluginService != null
+                && pluginService.performUnbind(PluginServiceManager.requirePluginIntent(intent));
     }
 
     @Override public void onRebind(Intent intent) {
-        requirePlugin().performRebind(PluginServiceManager.requirePluginIntent(intent));
+        if (pluginService != null) {
+            pluginService.performRebind(PluginServiceManager.requirePluginIntent(intent));
+        }
     }
 
     @Override public void onTaskRemoved(Intent rootIntent) {
@@ -69,12 +90,5 @@ public abstract class PluginContainerService extends Service {
         if (pluginService != null) pluginService.performDestroy();
         PluginServiceManager.containerDestroyed(this);
         super.onDestroy();
-    }
-
-    private PluginService requirePlugin() {
-        if (pluginService == null) {
-            throw new IllegalStateException("Plugin Service delegate has not been created");
-        }
-        return pluginService;
     }
 }

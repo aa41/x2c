@@ -38,6 +38,16 @@ final class X2cModuleSourceGenerator {
         if (pluginMode) {
             out.line("X2cResourceProvider created = X2C.createPluginResourceProvider("
                     + "context, new X2cResourceProviderImpl());");
+        } else {
+            out.line("X2cResourceProviderImpl created = new X2cResourceProviderImpl(context);");
+        }
+        // Registration is not atomic in the host registry. A failure after the provider became
+        // visible must not leave a half-registered module whose retry fails as a "duplicate".
+        // Unregistering by NAME is safe here: registerResourceProvider() has already rejected
+        // any other module that uses the same name.
+        out.line("boolean registered = false;");
+        out.open("try");
+        if (pluginMode) {
             for (java.util.Map.Entry<String, java.util.List<String>> entry
                     : model.hostResources.entries().entrySet()) {
                 for (String name : entry.getValue()) {
@@ -48,10 +58,9 @@ final class X2cModuleSourceGenerator {
             // Publish before registration so generated drawable/value dependency lookups are safe
             // as soon as the provider becomes visible through the host registry.
             out.line("provider = created;");
-        } else {
-            out.line("X2cResourceProviderImpl created = new X2cResourceProviderImpl(context);");
         }
         out.line("X2C.registerResourceProvider(NAME, created);");
+        out.line("registered = true;");
         if (hasImages) {
             out.line("X2cImages.register();");
         }
@@ -77,6 +86,12 @@ final class X2cModuleSourceGenerator {
         if (!pluginMode) {
             out.line("provider = created;");
         }
+        out.closeWith(" catch (RuntimeException | Error failure) {");
+        out.indent();
+        out.line("provider = null;");
+        out.line("if (registered) X2C.unregisterModule(NAME);");
+        out.line("throw failure;");
+        out.close();
         out.line("initialized = true;");
         out.close();
         out.close();

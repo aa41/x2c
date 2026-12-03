@@ -101,4 +101,32 @@ final class PluginContainerPool {
         if (slot < 0 || slot >= 8) throw new IllegalArgumentException("Invalid slot: " + slot);
         return CONTAINERS[profile.ordinal()][mode.ordinal()][slot];
     }
+
+    /** Reverse lookup used when the framework recreates a container from its saved record. */
+    static Location locate(Class<?> containerClass) {
+        PluginWindowProfile[] profiles = PluginWindowProfile.values();
+        PluginLaunchMode[] modes = PluginLaunchMode.values();
+        for (int profile = 0; profile < CONTAINERS.length; profile++) {
+            for (int mode = 0; mode < CONTAINERS[profile].length; mode++) {
+                for (int slot = 0; slot < CONTAINERS[profile][mode].length; slot++) {
+                    if (CONTAINERS[profile][mode][slot] == containerClass) {
+                        return new Location(profiles[profile], modes[mode], slot);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    static final class Location {
+        final PluginWindowProfile profile;
+        final PluginLaunchMode mode;
+        final int slot;
+
+        Location(PluginWindowProfile profile, PluginLaunchMode mode, int slot) {
+            this.profile = profile;
+            this.mode = mode;
+            this.slot = slot;
+        }
+    }
 }

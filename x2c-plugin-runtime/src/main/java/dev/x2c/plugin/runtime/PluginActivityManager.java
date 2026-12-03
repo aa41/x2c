@@ -24,6 +24,13 @@ public final class PluginActivityManager {
     static final String EXTRA_PLUGIN_ID = "dev.x2c.plugin.extra.PLUGIN_ID";
     static final String EXTRA_TARGET_ACTIVITY = "dev.x2c.plugin.extra.TARGET_ACTIVITY";
     static final String EXTRA_PLUGIN_INTENT = "dev.x2c.plugin.extra.PLUGIN_INTENT";
+    /**
+     * Plugin state is nested in its own Bundle. The framework unparcels the outer saved state
+     * with the host ClassLoader before the container runs (eagerly below API 33, and with a
+     * captured loader for lazy values on API 33+), so plugin Parcelables must live in a
+     * still-parcelled child Bundle whose ClassLoader is set before first access.
+     */
+    static final String STATE_PLUGIN = "dev.x2c.plugin.state.PLUGIN";
     private static final int SLOTS_PER_LAUNCH_MODE = 8;
     private static final Object LOCK = new Object();
     private static final Map<String, InstalledPlugin> PLUGINS =
@@ -178,7 +185,7 @@ public final class PluginActivityManager {
         String target = requireExtra(containerIntent, EXTRA_TARGET_ACTIVITY);
         Intent pluginIntent = requirePluginIntent(containerIntent);
         InstalledPlugin installed = requirePlugin(pluginId);
-        installed.requireInfo(target);
+        PluginActivityInfo info = installed.requireInfo(target);
         Activity raw = installed.registry.create(target);
         if (!(raw instanceof PluginActivity)) {
             throw new IllegalStateException(
@@ -186,7 +193,88 @@ public final class PluginActivityManager {
         }
         PluginActivity activity = (PluginActivity) raw;
         activity.attachPlugin(container, pluginId, target, pluginIntent);
+        claimContainer(container, pluginId, info);
         return activity;
+    }
+
+    /**
+     * A container recreated by the framework (rotation, back navigation after process death)
+     * owns its manifest slot. Re-claiming it keeps later launches of other plugin Activities
+     * from being routed into this reused singleTop/singleTask/singleInstance instance.
+     */
+    private static void claimContainer(
+            PluginContainerActivity container, String pluginId, PluginActivityInfo info) {
+        PluginContainerPool.Location location = PluginContainerPool.locate(container.getClass());
+        if (location == null
+                || location.mode == PluginLaunchMode.STANDARD
+                || location.mode != info.launchMode
+                || location.profile != info.windowProfile) {
+            return;
+        }
+        ensureSlotStore(container);
+        SLOTS.claim(pluginId, info.className, location.profile, location.mode, location.slot);
+    }
+
+    /** Called from a finishing container; only single-instance modes have exact ownership. */
+    static void releaseContainer(PluginContainerActivity container, Intent containerIntent) {
+        PluginContainerPool.Location location = PluginContainerPool.locate(container.getClass());
+        if (location == null || !PluginSlotAllocator.isPersisted(location.mode)) return;
+        String pluginId = containerIntent == null
+                ? null : containerIntent.getStringExtra(EXTRA_PLUGIN_ID);
+        String target = containerIntent == null
+                ? null : containerIntent.getStringExtra(EXTRA_TARGET_ACTIVITY);
+        if (pluginId == null || target == null) return;
+        ensureSlotStore(container);
+        SLOTS.release(pluginId, target, location.profile, location.mode, location.slot);
+    }
+
+    /** True when a reused container received an Intent for the delegate it already hosts. */
+    static boolean targetsDelegate(PluginActivity current, Intent containerIntent) {
+        return current.getPluginId().equals(containerIntent.getStringExtra(EXTRA_PLUGIN_ID))
+                && current.pluginTargetClassName().equals(
+                        containerIntent.getStringExtra(EXTRA_TARGET_ACTIVITY));
+    }
+
+    /**
+     * The framework delivered another plugin Activity's Intent to a reused container. Pin the
+     * slot to the hosted delegate (evicting the stale assignment) and relaunch the intended
+     * target, which then receives a container of its own.
+     */
+    static void redirectMisroutedIntent(
+            PluginContainerActivity container, PluginActivity current, Intent containerIntent) {
+        String pluginId = requireExtra(containerIntent, EXTRA_PLUGIN_ID);
+        String target = requireExtra(containerIntent, EXTRA_TARGET_ACTIVITY);
+        PluginActivityInfo hosted = requirePlugin(current.getPluginId())
+                .requireInfo(current.pluginTargetClassName());
+        PluginContainerPool.Location location = PluginContainerPool.locate(container.getClass());
+        if (location == null) {
+            throw new IllegalStateException("Unknown plugin container: " + container.getClass());
+        }
+        ensureSlotStore(container);
+        SLOTS.claim(current.getPluginId(), hosted.className,
+                location.profile, location.mode, location.slot);
+        Intent relaunch = containerIntent(
+                container, pluginId, target, requirePluginIntent(containerIntent));
+        if (relaunch.getComponent() != null
+                && container.getClass().getName().equals(relaunch.getComponent().getClassName())) {
+            throw new IllegalStateException(
+                    "Plugin Activity slot redirect resolved to the same container: " + target);
+        }
+        container.startActivity(relaunch);
+    }
+
+    /** Extracts the plugin-owned saved state and binds it to the plugin ClassLoader. */
+    static Bundle pluginState(Bundle containerState, ClassLoader pluginClassLoader) {
+        if (containerState == null) return null;
+        Bundle nested = containerState.getBundle(STATE_PLUGIN);
+        Bundle state = nested == null ? containerState : nested;
+        state.setClassLoader(pluginClassLoader);
+        return state;
+    }
+
+    private static void ensureSlotStore(Context context) {
+        if (SLOTS.hasStore()) return;
+        SLOTS.attachStore(new PluginSlotPreferences(context));
     }
 
     static int resolveActivityTheme(Intent containerIntent, boolean translucentContainer) {
@@ -205,13 +293,27 @@ public final class PluginActivityManager {
 
     static Intent requirePluginIntent(Intent containerIntent) {
         Intent pluginIntent = containerIntent.getParcelableExtra(EXTRA_PLUGIN_INTENT);
-        return pluginIntent == null ? new Intent() : pluginIntent;
+        if (pluginIntent == null) return new Intent();
+        // The nested extras are still parcelled; without the plugin loader they would be
+        // unparcelled with the boot ClassLoader and plugin Parcelables would fail to load.
+        ClassLoader loader = pluginClassLoader(containerIntent.getStringExtra(EXTRA_PLUGIN_ID));
+        if (loader != null) pluginIntent.setExtrasClassLoader(loader);
+        return pluginIntent;
+    }
+
+    private static ClassLoader pluginClassLoader(String pluginId) {
+        if (pluginId == null) return null;
+        synchronized (LOCK) {
+            InstalledPlugin installed = PLUGINS.get(pluginId);
+            return installed == null ? null : installed.classLoader;
+        }
     }
 
     private static Intent containerIntent(
             Context context, String pluginId, String target, Intent pluginIntent) {
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(pluginIntent, "pluginIntent");
+        ensureSlotStore(context);
         InstalledPlugin installed = requirePlugin(requireText(pluginId, "pluginId"));
         PluginActivityInfo info = installed.requireInfo(
                 requireText(target, "activityClassName"));

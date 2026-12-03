@@ -110,6 +110,13 @@ must install the selected verified payload and component registry before restori
 persist only versioned/validated route state, and fall back safely when that payload is unavailable.
 Treat this as a host startup protocol, not an Activity-only callback fix.
 
+Runtime safeguards (not a substitute for the startup protocol): a recreated container whose plugin
+or Activity is unavailable logs `X2cPluginContainer` and finishes instead of crash-looping; a
+restarted Service container without a route logs `X2cPluginService` and stops; singleTask and
+singleInstance slot ownership is persisted so dormant tasks are not reassigned; a reused container
+that receives another target's `onNewIntent` relaunches that target in its own container. Plugin
+state is saved in a nested Bundle bound to the plugin ClassLoader.
+
 ## Signed install
 
 ### Signature/digest/ABI/version rejection

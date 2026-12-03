@@ -29,6 +29,12 @@ public final class X2C {
             new HashMap<String, RegisteredLayout>();
     private static final Map<String, X2cResourceProvider> RESOURCE_PROVIDERS =
             new HashMap<String, X2cResourceProvider>();
+    /**
+     * Modules whose generated init() returned successfully. A generated module registers its
+     * provider before its layouts and images, so provider presence alone does not mean the module
+     * is usable from another thread.
+     */
+    private static final Set<String> READY_MODULES = new HashSet<String>();
     private static final Map<ClassLoader, Set<String>> MODULES_BY_CLASS_LOADER =
             new WeakHashMap<ClassLoader, Set<String>>();
     private static final Map<Class<?>, String> MODULES_BY_ANCHOR =
@@ -278,9 +284,7 @@ public final class X2C {
             String moduleName, X2cResourceProvider provider) {
         Objects.requireNonNull(moduleName, "moduleName");
         Objects.requireNonNull(provider, "provider");
-        ClassLoader moduleLoader = provider instanceof PluginFirstX2cResourceProvider
-                ? ((PluginFirstX2cResourceProvider) provider).moduleClassLoader()
-                : provider.getClass().getClassLoader();
+        ClassLoader moduleLoader = moduleClassLoader(provider);
         synchronized (LOCK) {
             X2cResourceProvider previous = RESOURCE_PROVIDERS.get(moduleName);
             if (previous != null && previous != provider) {
@@ -464,6 +468,7 @@ public final class X2C {
                 }
             }
             RESOURCE_PROVIDERS.remove(moduleName);
+            READY_MODULES.remove(moduleName);
             Iterator<Map.Entry<ClassLoader, Set<String>>> loaders =
                     MODULES_BY_CLASS_LOADER.entrySet().iterator();
             while (loaders.hasNext()) {
@@ -686,16 +691,40 @@ public final class X2C {
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(moduleName, "moduleName");
         requireInitialized(context);
+        X2cResourceProvider registered;
         synchronized (LOCK) {
-            if (RESOURCE_PROVIDERS.containsKey(moduleName)) {
+            if (READY_MODULES.contains(moduleName)) {
                 return;
             }
+            registered = RESOURCE_PROVIDERS.get(moduleName);
         }
-        ClassLoader loader = context.getClassLoader();
+        // A registered provider identifies the module's own (possibly plugin) ClassLoader. Its
+        // generated init() is synchronized: while another thread is still registering layouts
+        // and images this call waits, after a rolled-back failure it retries, and once complete
+        // it returns immediately.
+        ClassLoader loader = registered == null ? null : moduleClassLoader(registered);
+        if (loader == null) {
+            loader = context.getClassLoader();
+        }
         if (loader == null) {
             loader = X2C.class.getClassLoader();
         }
         init(context, moduleName + ".X2cModule", loader);
+        synchronized (LOCK) {
+            if (!RESOURCE_PROVIDERS.containsKey(moduleName)) {
+                throw new IllegalStateException(
+                        "X2C module " + moduleName + " did not register after init(). If it was "
+                                + "unregistered, load it again through a fresh ClassLoader; a "
+                                + "generated module cannot re-register from the same ClassLoader.");
+            }
+            READY_MODULES.add(moduleName);
+        }
+    }
+
+    private static ClassLoader moduleClassLoader(X2cResourceProvider provider) {
+        return provider instanceof PluginFirstX2cResourceProvider
+                ? ((PluginFirstX2cResourceProvider) provider).moduleClassLoader()
+                : provider.getClass().getClassLoader();
     }
 
     private static Context applicationContext(Context context) {

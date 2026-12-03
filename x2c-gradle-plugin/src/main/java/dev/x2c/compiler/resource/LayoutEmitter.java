@@ -448,8 +448,11 @@ final class LayoutEmitter {
       out.line(variable + ".setId(" + idExpression(attrs.get("id")) + ");");
     }
     emitFrameworkContainerProperties(node, variable);
-    emitPadding(attrs, variable);
+    // View's XML constructor applies the background before padding: setBackground() replaces the
+    // padding with the drawable's padding (9-patch, inset, layer-list, shape <padding>), and the
+    // explicit padding attributes are applied on top of it.
     emitCommon(attrs, variable);
+    emitPadding(attrs, variable);
     if (attrs.containsKey("gravity")) {
       out.line(variable + ".setGravity(" + gravityExpression(attrs.get("gravity")) + ");");
     }
@@ -931,61 +934,113 @@ final class LayoutEmitter {
     }
   }
 
+  /**
+   * Mirrors View's XML constructor: {@code padding} beats the individual absolute sides, sides
+   * that are not declared keep the padding already present (widget default or background), and
+   * {@code paddingStart/End} override the horizontal sides after layout direction resolution.
+   */
   private void emitPadding(Map<String, String> attrs, String variable) {
     String all = attrs.get("padding");
-    String top = attrs.getOrDefault("paddingTop", all == null ? "0px" : all);
-    String bottom = attrs.getOrDefault("paddingBottom", all == null ? "0px" : all);
-    if (attrs.containsKey("paddingStart") || attrs.containsKey("paddingEnd")) {
-      String start = attrs.getOrDefault("paddingStart", all == null ? "0px" : all);
-      String end = attrs.getOrDefault("paddingEnd", all == null ? "0px" : all);
-      out.line(
-          variable
-              + ".setPaddingRelative("
-              + roundedDimension(start)
-              + ", "
-              + roundedDimension(top)
-              + ", "
-              + roundedDimension(end)
-              + ", "
-              + roundedDimension(bottom)
-              + ");");
-      return;
-    }
-    String left = attrs.getOrDefault("paddingLeft", all == null ? "0px" : all);
-    String right = attrs.getOrDefault("paddingRight", all == null ? "0px" : all);
-    if (all != null || attrs.keySet().stream().anyMatch(key -> key.startsWith("padding"))) {
+    boolean absolute =
+        all != null
+            || attrs.containsKey("paddingLeft")
+            || attrs.containsKey("paddingTop")
+            || attrs.containsKey("paddingRight")
+            || attrs.containsKey("paddingBottom");
+    if (absolute) {
       out.line(
           variable
               + ".setPadding("
-              + roundedDimension(left)
+              + paddingSide(attrs, all, "paddingLeft", variable + ".getPaddingLeft()")
               + ", "
-              + roundedDimension(top)
+              + paddingSide(attrs, all, "paddingTop", variable + ".getPaddingTop()")
               + ", "
-              + roundedDimension(right)
+              + paddingSide(attrs, all, "paddingRight", variable + ".getPaddingRight()")
               + ", "
-              + roundedDimension(bottom)
+              + paddingSide(attrs, all, "paddingBottom", variable + ".getPaddingBottom()")
               + ");");
+    }
+    if (attrs.containsKey("paddingStart") || attrs.containsKey("paddingEnd")) {
+      out.line(
+          variable
+              + ".setPaddingRelative("
+              + paddingSide(attrs, null, "paddingStart", variable + ".getPaddingStart()")
+              + ", "
+              + variable
+              + ".getPaddingTop(), "
+              + paddingSide(attrs, null, "paddingEnd", variable + ".getPaddingEnd()")
+              + ", "
+              + variable
+              + ".getPaddingBottom());");
     }
   }
 
+  private String paddingSide(
+      Map<String, String> attrs, String all, String side, String currentExpression) {
+    if (all != null) return roundedDimension(all);
+    String value = attrs.get(side);
+    return value == null ? currentExpression : roundedDimension(value);
+  }
+
+  /**
+   * Mirrors MarginLayoutParams(Context, AttributeSet): a non-negative {@code layout_margin} beats
+   * every individual margin including start/end, a negative one is ignored, and undeclared
+   * absolute sides are 0.
+   */
   private void emitMargins(LayoutNode node, String params) {
     Map<String, String> attrs = node.attributes;
     String all = attrs.get("layout_margin");
-    String left = attrs.getOrDefault("layout_marginLeft", all == null ? "0px" : all);
-    String top = attrs.getOrDefault("layout_marginTop", all == null ? "0px" : all);
-    String right = attrs.getOrDefault("layout_marginRight", all == null ? "0px" : all);
-    String bottom = attrs.getOrDefault("layout_marginBottom", all == null ? "0px" : all);
-    if (all != null || attrs.keySet().stream().anyMatch(key -> key.startsWith("layout_margin"))) {
+    if (all == null) {
+      emitIndividualMargins(attrs, params);
+      return;
+    }
+    if (!all.startsWith("@")) {
+      if (parseDimension(null, all).value.startsWith("-")) {
+        emitIndividualMargins(attrs, params);
+      } else {
+        emitUniformMargins(params, roundedDimension(all));
+      }
+      return;
+    }
+    String margin = params + "Margin";
+    out.line("int " + margin + " = " + roundedDimension(all) + ";");
+    out.open("if (" + margin + " >= 0)");
+    emitUniformMargins(params, margin);
+    if (hasIndividualMargins(attrs)) {
+      out.closeWith(" else {");
+      out.indent();
+      emitIndividualMargins(attrs, params);
+    }
+    out.close();
+  }
+
+  private void emitUniformMargins(String params, String margin) {
+    out.line(
+        params + ".setMargins(" + margin + ", " + margin + ", " + margin + ", " + margin + ");");
+  }
+
+  private static boolean hasIndividualMargins(Map<String, String> attrs) {
+    for (String side : INDIVIDUAL_MARGINS) {
+      if (attrs.containsKey(side)) return true;
+    }
+    return false;
+  }
+
+  private void emitIndividualMargins(Map<String, String> attrs, String params) {
+    if (attrs.containsKey("layout_marginLeft")
+        || attrs.containsKey("layout_marginTop")
+        || attrs.containsKey("layout_marginRight")
+        || attrs.containsKey("layout_marginBottom")) {
       out.line(
           params
               + ".setMargins("
-              + roundedDimension(left)
+              + roundedDimension(attrs.getOrDefault("layout_marginLeft", "0px"))
               + ", "
-              + roundedDimension(top)
+              + roundedDimension(attrs.getOrDefault("layout_marginTop", "0px"))
               + ", "
-              + roundedDimension(right)
+              + roundedDimension(attrs.getOrDefault("layout_marginRight", "0px"))
               + ", "
-              + roundedDimension(bottom)
+              + roundedDimension(attrs.getOrDefault("layout_marginBottom", "0px"))
               + ");");
     }
     if (attrs.containsKey("layout_marginStart")) {
@@ -996,6 +1051,15 @@ final class LayoutEmitter {
       out.line(params + ".setMarginEnd(" + roundedDimension(attrs.get("layout_marginEnd")) + ");");
     }
   }
+
+  private static final String[] INDIVIDUAL_MARGINS = {
+    "layout_marginLeft",
+    "layout_marginTop",
+    "layout_marginRight",
+    "layout_marginBottom",
+    "layout_marginStart",
+    "layout_marginEnd"
+  };
 
   private String constructorExpression(LayoutNode node) {
     if (node.customView == null) {
@@ -1179,17 +1243,26 @@ final class LayoutEmitter {
         .orElse("0");
   }
 
+  /** Values match frameworks/base attrs.xml: every flag name also carries its class bits. */
   private String inputTypeConstant(String value) {
     if ("none".equals(value)) return "InputType.TYPE_NULL";
     if ("text".equals(value)) return "InputType.TYPE_CLASS_TEXT";
-    if ("textCapCharacters".equals(value)) return "InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS";
-    if ("textCapWords".equals(value)) return "InputType.TYPE_TEXT_FLAG_CAP_WORDS";
-    if ("textCapSentences".equals(value)) return "InputType.TYPE_TEXT_FLAG_CAP_SENTENCES";
-    if ("textAutoCorrect".equals(value)) return "InputType.TYPE_TEXT_FLAG_AUTO_CORRECT";
-    if ("textAutoComplete".equals(value)) return "InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE";
-    if ("textMultiLine".equals(value)) return "InputType.TYPE_TEXT_FLAG_MULTI_LINE";
-    if ("textImeMultiLine".equals(value)) return "InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE";
-    if ("textNoSuggestions".equals(value)) return "InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS";
+    if ("textCapCharacters".equals(value))
+      return "InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS";
+    if ("textCapWords".equals(value))
+      return "InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS";
+    if ("textCapSentences".equals(value))
+      return "InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES";
+    if ("textAutoCorrect".equals(value))
+      return "InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT";
+    if ("textAutoComplete".equals(value))
+      return "InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE";
+    if ("textMultiLine".equals(value))
+      return "InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE";
+    if ("textImeMultiLine".equals(value))
+      return "InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE";
+    if ("textNoSuggestions".equals(value))
+      return "InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS";
     if ("textUri".equals(value))
       return "InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI";
     if ("textEmailAddress".equals(value))
@@ -1219,8 +1292,10 @@ final class LayoutEmitter {
     if ("textWebPassword".equals(value))
       return "InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD";
     if ("number".equals(value)) return "InputType.TYPE_CLASS_NUMBER";
-    if ("numberSigned".equals(value)) return "InputType.TYPE_NUMBER_FLAG_SIGNED";
-    if ("numberDecimal".equals(value)) return "InputType.TYPE_NUMBER_FLAG_DECIMAL";
+    if ("numberSigned".equals(value))
+      return "InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_SIGNED";
+    if ("numberDecimal".equals(value))
+      return "InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL";
     if ("numberPassword".equals(value))
       return "InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD";
     if ("phone".equals(value)) return "InputType.TYPE_CLASS_PHONE";

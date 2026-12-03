@@ -97,6 +97,12 @@ public abstract class PluginActivity extends Activity {
         return pluginId;
     }
 
+    /** Registry class name of the hosted plugin Activity; not overridable by business code. */
+    final String pluginTargetClassName() {
+        requireContainer();
+        return targetClassName;
+    }
+
     @Override public ClassLoader getClassLoader() {
         return getClass().getClassLoader();
     }

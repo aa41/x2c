@@ -8,6 +8,7 @@ import java.util.Set;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Handle;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
@@ -61,17 +62,64 @@ final class ActivityBytecodeRewriter {
                     @Override public void visitMethodInsn(
                             int opcode, String owner, String name, String descriptor,
                             boolean isInterface) {
+                        Call call = resolve(opcode, owner, name, descriptor, isInterface);
+                        super.visitMethodInsn(
+                                call.opcode, call.owner, call.name, call.descriptor,
+                                call.isInterface);
+                    }
+
+                    /**
+                     * Method references ({@code this::getApplication}, {@code resolver::query},
+                     * Kotlin function references) reach the API through a MethodHandle in the
+                     * LambdaMetafactory bootstrap arguments instead of an invoke instruction.
+                     * They get the same bridge or fail-closed treatment as direct calls.
+                     */
+                    @Override public void visitInvokeDynamicInsn(
+                            String name, String descriptor, Handle bootstrap,
+                            Object... bootstrapArguments) {
+                        Object[] rewritten = bootstrapArguments.clone();
+                        for (int index = 0; index < rewritten.length; index++) {
+                            if (rewritten[index] instanceof Handle) {
+                                rewritten[index] = rewriteHandle((Handle) rewritten[index]);
+                            }
+                        }
+                        super.visitInvokeDynamicInsn(name, descriptor, bootstrap, rewritten);
+                    }
+
+                    @Override public void visitLdcInsn(Object value) {
+                        super.visitLdcInsn(
+                                value instanceof Handle ? rewriteHandle((Handle) value) : value);
+                    }
+
+                    private Handle rewriteHandle(Handle handle) {
+                        int opcode = invokeOpcode(handle.getTag());
+                        if (opcode < 0) return handle;
+                        Call call = resolve(
+                                opcode, handle.getOwner(), handle.getName(), handle.getDesc(),
+                                handle.isInterface());
+                        if (call.opcode == opcode && call.owner.equals(handle.getOwner())
+                                && call.name.equals(handle.getName())
+                                && call.descriptor.equals(handle.getDesc())) {
+                            return handle;
+                        }
+                        return new Handle(
+                                handleTag(call.opcode), call.owner, call.name, call.descriptor,
+                                call.isInterface);
+                    }
+
+                    private Call resolve(
+                            int opcode, String owner, String name, String descriptor,
+                            boolean isInterface) {
                         String bridge = FINAL_API_BRIDGES.get(name + descriptor);
                         boolean possiblePluginActivityReceiver = ACTIVITY.equals(owner)
                                 || activityHierarchy.contains(owner);
                         if (bridge != null && possiblePluginActivityReceiver) {
-                            super.visitMethodInsn(
+                            return new Call(
                                     Opcodes.INVOKESTATIC,
                                     ACTIVITY_API_BRIDGE,
                                     bridge,
                                     prependActivityReceiver(descriptor),
                                     false);
-                            return;
                         }
                         if (possiblePluginActivityReceiver
                                 && UNSUPPORTED_FINAL_APIS.contains(name + descriptor)) {
@@ -94,10 +142,9 @@ final class ActivityBytecodeRewriter {
                                             + ". Use a concrete plugin Service/BaseService type.");
                         }
                         if (serviceBridge != null && knownPluginService) {
-                            super.visitMethodInsn(
+                            return new Call(
                                     Opcodes.INVOKEVIRTUAL, PLUGIN_SERVICE,
                                     serviceBridge, descriptor, false);
-                            return;
                         }
                         String receiverBridge = RECEIVER_API_BRIDGES.get(name + descriptor);
                         boolean currentReceiver = receiverHierarchy.contains(className);
@@ -113,10 +160,9 @@ final class ActivityBytecodeRewriter {
                                             + ". Use a concrete transformed Receiver type.");
                         }
                         if (receiverBridge != null && knownPluginReceiverComponent) {
-                            super.visitMethodInsn(
+                            return new Call(
                                     Opcodes.INVOKEVIRTUAL, PLUGIN_RECEIVER,
                                     receiverBridge, descriptor, false);
-                            return;
                         }
                         boolean currentProvider = providerHierarchy.contains(className);
                         boolean knownPluginProvider = providerHierarchy.contains(owner)
@@ -138,22 +184,65 @@ final class ActivityBytecodeRewriter {
                                             + ". A host proxy cannot safely reproduce its "
                                             + "framework transport identity.");
                         }
-                        if (ContentResolverCallRewriter.rewrite(
-                                delegate, opcode, owner, name, descriptor)) {
-                            return;
+                        String resolverDescriptor = ContentResolverCallRewriter.helperDescriptor(
+                                opcode, owner, name, descriptor);
+                        if (resolverDescriptor != null) {
+                            return new Call(
+                                    Opcodes.INVOKESTATIC,
+                                    ContentResolverCallRewriter.helperOwner(),
+                                    name,
+                                    resolverDescriptor,
+                                    false);
                         }
                         if (replacementSuper != null && opcode == Opcodes.INVOKESPECIAL
                                 && originalSuper.equals(owner)) {
-                            super.visitMethodInsn(
+                            return new Call(
                                     opcode, replacementSuper, name, descriptor, isInterface);
-                            return;
                         }
-                        super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+                        return new Call(opcode, owner, name, descriptor, isInterface);
                     }
                 };
             }
         }, 0);
         return writer.toByteArray();
+    }
+
+    /** Invoke opcode equivalent of a method-handle tag, or -1 for field/constructor handles. */
+    private static int invokeOpcode(int tag) {
+        switch (tag) {
+            case Opcodes.H_INVOKEVIRTUAL: return Opcodes.INVOKEVIRTUAL;
+            case Opcodes.H_INVOKESTATIC: return Opcodes.INVOKESTATIC;
+            case Opcodes.H_INVOKESPECIAL: return Opcodes.INVOKESPECIAL;
+            case Opcodes.H_INVOKEINTERFACE: return Opcodes.INVOKEINTERFACE;
+            default: return -1;
+        }
+    }
+
+    private static int handleTag(int opcode) {
+        switch (opcode) {
+            case Opcodes.INVOKEVIRTUAL: return Opcodes.H_INVOKEVIRTUAL;
+            case Opcodes.INVOKESTATIC: return Opcodes.H_INVOKESTATIC;
+            case Opcodes.INVOKESPECIAL: return Opcodes.H_INVOKESPECIAL;
+            case Opcodes.INVOKEINTERFACE: return Opcodes.H_INVOKEINTERFACE;
+            default: throw new IllegalArgumentException("Not an invoke opcode: " + opcode);
+        }
+    }
+
+    /** One resolved method invocation target. */
+    private static final class Call {
+        final int opcode;
+        final String owner;
+        final String name;
+        final String descriptor;
+        final boolean isInterface;
+
+        Call(int opcode, String owner, String name, String descriptor, boolean isInterface) {
+            this.opcode = opcode;
+            this.owner = owner;
+            this.name = name;
+            this.descriptor = descriptor;
+            this.isInterface = isInterface;
+        }
     }
 
     private static Map<String, String> bridges() {

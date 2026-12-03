@@ -78,6 +78,8 @@ python3 scripts/install-x2c-skill.py --tool codex --tool claude \
 
 - 双 ID 模式：plugin 模式生成稳定 synthetic R2；normal 模式由模块 Provider 按名称解析并缓存宿主真实资源 ID
 - 完整 R2 namespace：覆盖当前编译器支持的 `id/layout/string/color/drawable/dimen/bool/integer/array/plurals/fraction`，不再生成重复的 `X2cIds`
+- 字符串文本按 AAPT2 规则处理：引号外空白折叠并去除首尾空白，`"..."` 内原样保留，未转义的 `'` 构建期失败；`getString(name, args)` 识别完整 `java.util.Formatter` 语法（`%.2f`、`%,d`、`%1$s`、`%%` 等）
+- 属性设置顺序与 View 的 XML 构造器一致：先 background 再 padding；`padding` 优先于单边，未声明的边保留控件/背景已有 padding；非负 `layout_margin` 优先于所有单边与 start/end，负值视为未设置
 - values: `string`、literal `color`、`bool`、`integer`、`dimen`、`fraction`、`string-array`、`integer-array`、typed `array`、`plurals` 数据和 `<item type="id">`
 - color: `res/color` selector（完整状态集合、alpha、default-last）生成 `ColorStateList`
 - layout: 每个 `res/layout/*.xml` 都生成独立 factory；本地 `<include>` 按 Android 的 id/visibility 与整组 LayoutParams 规则在编译期展开，并拒绝未知或拼错的 include-site 属性；业务以自身 Class 自动发现模块，并通过 `X2cResources.setContentView/inflate` 使用布局

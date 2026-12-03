@@ -18,8 +18,10 @@ import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Handle;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 
 public final class ActivityJarTransformerSelfTest {
     public static void main(String[] args) throws Exception {
@@ -72,6 +74,7 @@ public final class ActivityJarTransformerSelfTest {
                     "dev/x2c/plugin/base/BasePluginProvider",
                     "Shared Provider base must retain its host ClassLoader boundary");
             verifyHelperCallSite(classes.get("sample/Helper.class"));
+            verifyMethodReferences(classes.get("sample/MethodReferenceHelper.class"));
             verifyContentResolverCallSite(classes.get("sample/ProviderClient.class"));
             verifyRegistry(classes.get(
                     "dev/x2c/generated/plugin/ComponentRegistry.class"));
@@ -321,6 +324,9 @@ public final class ActivityJarTransformerSelfTest {
                     "sample/SharedBaseActivity",
                     "dev/x2c/plugin/base/BasePluginActivity", "SINGLE_INSTANCE"));
             add(jar, "sample/Helper.class", helper());
+            add(jar, "sample/MethodReferenceHelper.class", methodReferenceHelper(
+                    "sample/MethodReferenceHelper", "getApplication",
+                    "()Landroid/app/Application;"));
             add(jar, "sample/ProbeService.class", component(
                     "sample/ProbeService", "android/app/Service",
                     "Ldev/x2c/plugin/api/X2cPluginService;", null));
@@ -838,6 +844,99 @@ public final class ActivityJarTransformerSelfTest {
         require(rewritten[0], "Final Activity API call in helper class was not rewritten");
     }
 
+    private static final Handle LAMBDA_METAFACTORY = new Handle(
+            Opcodes.H_INVOKESTATIC,
+            "java/lang/invoke/LambdaMetafactory",
+            "metafactory",
+            "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;"
+                    + "Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;"
+                    + "Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)"
+                    + "Ljava/lang/invoke/CallSite;",
+            false);
+
+    /**
+     * {@code activity::<method>} as a bound Supplier (what javac/kotlinc emit for method
+     * references) plus an ldc constant MethodHandle to {@code ContentResolver#getType}.
+     */
+    private static byte[] methodReferenceHelper(
+            String className, String activityMethod, String activityDescriptor) {
+        ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, className, null,
+                "java/lang/Object", null);
+        MethodVisitor supplier = writer.visitMethod(
+                Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
+                "supplier",
+                "(Lsample/FirstActivity;)Ljava/util/function/Supplier;",
+                null,
+                null);
+        supplier.visitCode();
+        supplier.visitVarInsn(Opcodes.ALOAD, 0);
+        supplier.visitInvokeDynamicInsn(
+                "get",
+                "(Lsample/FirstActivity;)Ljava/util/function/Supplier;",
+                LAMBDA_METAFACTORY,
+                Type.getType("()Ljava/lang/Object;"),
+                new Handle(Opcodes.H_INVOKEVIRTUAL, "sample/FirstActivity",
+                        activityMethod, activityDescriptor, false),
+                Type.getType(activityDescriptor.replace(")V", ")Ljava/lang/Object;")));
+        supplier.visitInsn(Opcodes.ARETURN);
+        supplier.visitMaxs(0, 0);
+        supplier.visitEnd();
+        MethodVisitor handle = writer.visitMethod(
+                Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
+                "typeHandle",
+                "()Ljava/lang/invoke/MethodHandle;",
+                null,
+                null);
+        handle.visitCode();
+        handle.visitLdcInsn(new Handle(Opcodes.H_INVOKEVIRTUAL,
+                "android/content/ContentResolver", "getType",
+                "(Landroid/net/Uri;)Ljava/lang/String;", false));
+        handle.visitInsn(Opcodes.ARETURN);
+        handle.visitMaxs(0, 0);
+        handle.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    private static void verifyMethodReferences(byte[] bytes) {
+        require(bytes != null, "Missing transformed method reference helper");
+        final boolean[] activityBridge = {false};
+        final boolean[] resolverHelper = {false};
+        new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override public MethodVisitor visitMethod(
+                    int access, String name, String descriptor, String signature,
+                    String[] exceptions) {
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override public void visitInvokeDynamicInsn(
+                            String indyName, String indyDescriptor, Handle bootstrap,
+                            Object... arguments) {
+                        Handle implementation = (Handle) arguments[1];
+                        activityBridge[0] = implementation.getTag() == Opcodes.H_INVOKESTATIC
+                                && "dev/x2c/plugin/runtime/ActivityApiBridge"
+                                        .equals(implementation.getOwner())
+                                && "getApplication".equals(implementation.getName())
+                                && "(Landroid/app/Activity;)Landroid/app/Application;"
+                                        .equals(implementation.getDesc());
+                    }
+
+                    @Override public void visitLdcInsn(Object value) {
+                        if (!(value instanceof Handle)) return;
+                        Handle handle = (Handle) value;
+                        resolverHelper[0] = handle.getTag() == Opcodes.H_INVOKESTATIC
+                                && "dev/x2c/plugin/runtime/PluginContentResolver"
+                                        .equals(handle.getOwner())
+                                && "getType".equals(handle.getName())
+                                && ("(Landroid/content/ContentResolver;Landroid/net/Uri;)"
+                                        + "Ljava/lang/String;").equals(handle.getDesc());
+                    }
+                };
+            }
+        }, 0);
+        require(activityBridge[0], "Activity method reference was not bridged");
+        require(resolverHelper[0], "ContentResolver method handle was not virtualized");
+    }
+
     private static void verifyContentResolverCallSite(byte[] bytes) {
         require(bytes != null, "Missing transformed ContentResolver client");
         final boolean[] rewritten = {false};
@@ -939,6 +1038,17 @@ public final class ActivityJarTransformerSelfTest {
         }
         expectFailure(unsupportedFinalApi, root.resolve("unsupported-final-api-output.jar"),
                 "Unsupported final Activity API in plugin bytecode: showDialog(I)V");
+
+        Path unsupportedReference = root.resolve("unsupported-method-reference.jar");
+        try (JarOutputStream jar = new JarOutputStream(
+                new BufferedOutputStream(new FileOutputStream(unsupportedReference.toFile())))) {
+            add(jar, "sample/FirstActivity.class", activity("sample/FirstActivity", null));
+            add(jar, "sample/UnsupportedReference.class", methodReferenceHelper(
+                    "sample/UnsupportedReference", "removeDialog", "(I)V"));
+        }
+        expectFailure(unsupportedReference,
+                root.resolve("unsupported-method-reference-output.jar"),
+                "Unsupported final Activity API in plugin bytecode: removeDialog(I)V");
 
         Path receiverAwareFinalApi = root.resolve("receiver-aware-final-api.jar");
         try (JarOutputStream jar = new JarOutputStream(

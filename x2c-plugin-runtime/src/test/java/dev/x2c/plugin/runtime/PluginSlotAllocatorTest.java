@@ -2,12 +2,19 @@ package dev.x2c.plugin.runtime;
 
 import dev.x2c.plugin.api.PluginLaunchMode;
 import dev.x2c.plugin.api.PluginWindowProfile;
+import java.util.HashMap;
+import java.util.Map;
 
 public final class PluginSlotAllocatorTest {
     public static void main(String[] args) {
         allocationIsStableAndProfilesAndLaunchModesAreIndependent();
         capacityIsEightPerModeAcrossTheProcess();
         uninstallReleasesOnlyThatPluginsSlots();
+        recreatedContainerClaimsItsSlotAfterProcessDeath();
+        singleTaskOwnershipSurvivesProcessDeath();
+        releaseOnlyFreesTheCurrentOwner();
+        persistenceIgnoresInvalidAndConflictingEntries();
+        standardAndSingleTopAreNotPersisted();
         System.out.println("PluginSlotAllocatorTest: passed");
     }
 
@@ -61,6 +68,107 @@ public final class PluginSlotAllocatorTest {
                 "three", "A", PluginWindowProfile.OPAQUE, PluginLaunchMode.SINGLE_INSTANCE));
         assertEquals(1, allocator.allocate(
                 "two", "A", PluginWindowProfile.OPAQUE, PluginLaunchMode.SINGLE_INSTANCE));
+    }
+
+    private static final PluginWindowProfile OPAQUE = PluginWindowProfile.OPAQUE;
+
+    /** Process 1: A=0, B=1. Process 2 recreates B (top) first; later launches must not reuse 1. */
+    private static void recreatedContainerClaimsItsSlotAfterProcessDeath() {
+        PluginSlotAllocator before = new PluginSlotAllocator(8);
+        assertEquals(0, before.allocate("p", "A", OPAQUE, PluginLaunchMode.SINGLE_TOP));
+        assertEquals(1, before.allocate("p", "B", OPAQUE, PluginLaunchMode.SINGLE_TOP));
+
+        PluginSlotAllocator after = new PluginSlotAllocator(8);
+        after.claim("p", "B", OPAQUE, PluginLaunchMode.SINGLE_TOP, 1);
+        assertEquals(0, after.allocate("p", "C", OPAQUE, PluginLaunchMode.SINGLE_TOP));
+        assertEquals(2, after.allocate("p", "A", OPAQUE, PluginLaunchMode.SINGLE_TOP));
+        assertEquals("p/B", after.owner(OPAQUE, PluginLaunchMode.SINGLE_TOP, 1));
+
+        // A misrouted onNewIntent pins slot 1 to its hosted delegate and evicts the stale key.
+        after.claim("p", "A", OPAQUE, PluginLaunchMode.SINGLE_TOP, 1);
+        after.claim("p", "B", OPAQUE, PluginLaunchMode.SINGLE_TOP, 1);
+        assertEquals("p/B", after.owner(OPAQUE, PluginLaunchMode.SINGLE_TOP, 1));
+        assertEquals(2, after.allocate("p", "A", OPAQUE, PluginLaunchMode.SINGLE_TOP));
+    }
+
+    /** Dormant singleTask containers are never recreated before the next launch. */
+    private static void singleTaskOwnershipSurvivesProcessDeath() {
+        MemoryStore disk = new MemoryStore();
+        PluginSlotAllocator before = new PluginSlotAllocator(8);
+        before.attachStore(disk);
+        assertEquals(0, before.allocate("p", "A", OPAQUE, PluginLaunchMode.SINGLE_TASK));
+        assertEquals(1, before.allocate("p", "B", OPAQUE, PluginLaunchMode.SINGLE_TASK));
+        assertEquals("p/B", disk.values.get(
+                PluginSlotAllocator.encodeSlot(OPAQUE, PluginLaunchMode.SINGLE_TASK, 1)));
+
+        PluginSlotAllocator after = new PluginSlotAllocator(8);
+        after.attachStore(disk.copy());
+        assertEquals(2, after.allocate("p", "C", OPAQUE, PluginLaunchMode.SINGLE_TASK));
+        assertEquals(1, after.allocate("p", "B", OPAQUE, PluginLaunchMode.SINGLE_TASK));
+        assertEquals(0, after.allocate("p", "A", OPAQUE, PluginLaunchMode.SINGLE_TASK));
+    }
+
+    private static void releaseOnlyFreesTheCurrentOwner() {
+        MemoryStore disk = new MemoryStore();
+        PluginSlotAllocator allocator = new PluginSlotAllocator(8);
+        allocator.attachStore(disk);
+        assertEquals(0, allocator.allocate("p", "A", OPAQUE, PluginLaunchMode.SINGLE_INSTANCE));
+        allocator.claim("p", "B", OPAQUE, PluginLaunchMode.SINGLE_INSTANCE, 0);
+        // A's finishing container must not free a slot that B now owns.
+        allocator.release("p", "A", OPAQUE, PluginLaunchMode.SINGLE_INSTANCE, 0);
+        assertEquals("p/B", allocator.owner(OPAQUE, PluginLaunchMode.SINGLE_INSTANCE, 0));
+        allocator.release("p", "B", OPAQUE, PluginLaunchMode.SINGLE_INSTANCE, 0);
+        assertNull(allocator.owner(OPAQUE, PluginLaunchMode.SINGLE_INSTANCE, 0));
+        assertEquals(0, disk.values.size());
+    }
+
+    private static void persistenceIgnoresInvalidAndConflictingEntries() {
+        MemoryStore disk = new MemoryStore();
+        disk.values.put("OPAQUE/SINGLE_TASK/3", "p/A");
+        disk.values.put("OPAQUE/SINGLE_TASK/99", "p/B");
+        disk.values.put("UNKNOWN/SINGLE_TASK/1", "p/C");
+        disk.values.put("OPAQUE/STANDARD/1", "p/D");
+        disk.values.put("OPAQUE/SINGLE_TASK/x", "p/E");
+        disk.values.put("OPAQUE/SINGLE_TASK/4", "no-separator");
+        PluginSlotAllocator allocator = new PluginSlotAllocator(8);
+        // Live in-memory ownership wins over the persisted snapshot.
+        allocator.claim("p", "Live", OPAQUE, PluginLaunchMode.SINGLE_TASK, 3);
+        allocator.attachStore(disk);
+        assertEquals("p/Live", allocator.owner(OPAQUE, PluginLaunchMode.SINGLE_TASK, 3));
+        assertEquals(1, disk.values.size());
+        assertEquals("p/Live", disk.values.get("OPAQUE/SINGLE_TASK/3"));
+    }
+
+    private static void standardAndSingleTopAreNotPersisted() {
+        MemoryStore disk = new MemoryStore();
+        PluginSlotAllocator allocator = new PluginSlotAllocator(8);
+        allocator.attachStore(disk);
+        allocator.allocate("p", "A", OPAQUE, PluginLaunchMode.STANDARD);
+        allocator.allocate("p", "B", OPAQUE, PluginLaunchMode.SINGLE_TOP);
+        assertEquals(0, disk.values.size());
+    }
+
+    private static final class MemoryStore implements PluginSlotAllocator.SlotStore {
+        final Map<String, String> values = new HashMap<String, String>();
+
+        @Override public Map<String, String> load() {
+            return new HashMap<String, String>(values);
+        }
+
+        @Override public void save(Map<String, String> assignments) {
+            values.clear();
+            values.putAll(assignments);
+        }
+
+        MemoryStore copy() {
+            MemoryStore copy = new MemoryStore();
+            copy.values.putAll(values);
+            return copy;
+        }
+    }
+
+    private static void assertNull(Object actual) {
+        if (actual != null) throw new AssertionError("Expected null but was " + actual);
     }
 
     private static void assertEquals(int expected, int actual) {

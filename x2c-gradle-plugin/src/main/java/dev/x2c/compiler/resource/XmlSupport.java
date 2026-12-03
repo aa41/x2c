@@ -172,6 +172,57 @@ final class XmlSupport {
         return element.getAttributeNS(ANDROID_NS, localName);
     }
 
+    /**
+     * Processes {@code <string>}, string-array, plural and typed-array text the way AAPT2 does:
+     * outside double quotes whitespace runs collapse to one space and leading/trailing whitespace
+     * is dropped; unescaped double quotes toggle a verbatim section and are not emitted; an
+     * unescaped apostrophe outside quotes is an error. Escapes ({@code \\n}, {@code \\u0020},
+     * ...) are always kept verbatim.
+     */
+    static String decodeAndroidString(File file, String value) {
+        StringBuilder result = new StringBuilder(value.length());
+        boolean quoted = false;
+        boolean pendingSpace = false;
+        for (int index = 0; index < value.length(); index++) {
+            char character = value.charAt(index);
+            if (!quoted && isAndroidWhitespace(character)) {
+                pendingSpace = true;
+                continue;
+            }
+            if (character == '"') {
+                quoted = !quoted;
+                continue;
+            }
+            if (character == '\'' && !quoted) {
+                throw fail(file, "Unescaped apostrophe in Android string; write \\' or quote the "
+                        + "whole value: " + value.trim());
+            }
+            if (pendingSpace && result.length() > 0) result.append(' ');
+            pendingSpace = false;
+            if (character == '\\') {
+                int end = escapeEnd(file, value, index);
+                result.append(decodeAndroidText(file, value.substring(index, end)));
+                index = end - 1;
+            } else {
+                result.append(character);
+            }
+        }
+        return result.toString();
+    }
+
+    private static boolean isAndroidWhitespace(char character) {
+        return character == ' ' || character == '\t' || character == '\n' || character == '\r'
+                || character == '\f' || character == '\u000B';
+    }
+
+    /** Exclusive end of the escape sequence starting at {@code start}. */
+    private static int escapeEnd(File file, String value, int start) {
+        if (start + 1 >= value.length()) {
+            throw fail(file, "Android text ends with an incomplete escape sequence");
+        }
+        return value.charAt(start + 1) == 'u' ? Math.min(start + 6, value.length()) : start + 2;
+    }
+
     /** Decodes the explicit escape sequences accepted by Android text resources. */
     static String decodeAndroidText(File file, String value) {
         StringBuilder result = new StringBuilder(value.length());

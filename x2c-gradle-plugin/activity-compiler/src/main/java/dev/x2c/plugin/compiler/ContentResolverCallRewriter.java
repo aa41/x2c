@@ -4,7 +4,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
-import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
 /** Rewrites supported ContentResolver calls to URI-virtualizing runtime helpers. */
@@ -16,18 +15,21 @@ final class ContentResolverCallRewriter {
 
     private ContentResolverCallRewriter() {}
 
-    static boolean rewrite(
-            MethodVisitor output,
-            int opcode,
-            String owner,
-            String name,
-            String descriptor) {
+    static String helperOwner() {
+        return HELPER;
+    }
+
+    /**
+     * Static helper descriptor that replaces a supported resolver call, or null when the call is
+     * unrelated. Unsupported URI and ProviderClient APIs fail closed.
+     */
+    static String helperDescriptor(int opcode, String owner, String name, String descriptor) {
         if (CLIENT.equals(owner)) {
             throw new IllegalStateException(
                     "ContentProviderClient is not safely virtualized in class-only plugins: "
                             + name + descriptor + ". Use ContentResolver directly.");
         }
-        if (!RESOLVER.equals(owner)) return false;
+        if (!RESOLVER.equals(owner)) return null;
         String signature = name + descriptor;
         if (isProviderClientAcquisition(name)) {
             throw new IllegalStateException(
@@ -40,15 +42,12 @@ final class ContentResolverCallRewriter {
                         "Unsupported ContentResolver URI API in class-only plugin bytecode: "
                                 + signature + ". Add an explicit virtualization bridge first.");
             }
-            return false;
+            return null;
         }
         if (opcode == Opcodes.INVOKESTATIC) {
             throw new IllegalStateException("Unexpected static ContentResolver call: " + signature);
         }
-        String helperDescriptor = "(Landroid/content/ContentResolver;" + descriptor.substring(1);
-        output.visitMethodInsn(
-                Opcodes.INVOKESTATIC, HELPER, name, helperDescriptor, false);
-        return true;
+        return "(Landroid/content/ContentResolver;" + descriptor.substring(1);
     }
 
     private static boolean isProviderClientAcquisition(String name) {
