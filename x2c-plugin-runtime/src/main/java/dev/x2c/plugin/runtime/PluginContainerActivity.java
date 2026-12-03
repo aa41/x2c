@@ -9,6 +9,12 @@ import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.ContextMenu;
+import android.view.KeyEvent;
+import android.view.Menu;
+import android.view.MenuItem;
+import android.view.MotionEvent;
+import android.view.View;
 import dev.x2c.runtime.PluginThemeRegistry;
 import dev.x2c.runtime.X2cActivityLifecycle;
 
@@ -270,6 +276,193 @@ public abstract class PluginContainerActivity extends Activity
     final void performSystemBack() {
         super.onBackPressed();
     }
+
+    /** Routes framework and host finishes through a plugin finish() override. */
+    @Override public void finish() {
+        if (pluginActivity == null) {
+            super.finish();
+        } else {
+            pluginActivity.finish();
+        }
+    }
+
+    final void superFinish() { super.finish(); }
+
+    // Input, window and menu callbacks: the framework calls the container, the container hands the
+    // call to the plugin delegate, and the delegate's root implementation returns to super here.
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        return pluginActivity == null
+                ? super.dispatchTouchEvent(event) : pluginActivity.dispatchTouchEvent(event);
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent event) {
+        return pluginActivity == null
+                ? super.onTouchEvent(event) : pluginActivity.onTouchEvent(event);
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        return pluginActivity == null
+                ? super.dispatchKeyEvent(event) : pluginActivity.dispatchKeyEvent(event);
+    }
+
+    @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+        return pluginActivity == null
+                ? super.onKeyDown(keyCode, event) : pluginActivity.onKeyDown(keyCode, event);
+    }
+
+    @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
+        return pluginActivity == null
+                ? super.onKeyUp(keyCode, event) : pluginActivity.onKeyUp(keyCode, event);
+    }
+
+    @Override public boolean onKeyLongPress(int keyCode, KeyEvent event) {
+        return pluginActivity == null
+                ? super.onKeyLongPress(keyCode, event)
+                : pluginActivity.onKeyLongPress(keyCode, event);
+    }
+
+    @Override public void onAttachedToWindow() {
+        if (pluginActivity == null) super.onAttachedToWindow();
+        else pluginActivity.onAttachedToWindow();
+    }
+
+    @Override public void onDetachedFromWindow() {
+        if (pluginActivity == null) super.onDetachedFromWindow();
+        else pluginActivity.onDetachedFromWindow();
+    }
+
+    @TargetApi(24)
+    @SuppressWarnings("deprecation")
+    @Override public void onMultiWindowModeChanged(boolean isInMultiWindowMode) {
+        if (pluginActivity == null) super.onMultiWindowModeChanged(isInMultiWindowMode);
+        else pluginActivity.onMultiWindowModeChanged(isInMultiWindowMode);
+    }
+
+    @TargetApi(26)
+    @Override public void onMultiWindowModeChanged(
+            boolean isInMultiWindowMode, Configuration newConfig) {
+        if (pluginActivity == null) {
+            super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig);
+        } else {
+            pluginActivity.onMultiWindowModeChanged(isInMultiWindowMode, newConfig);
+        }
+    }
+
+    @TargetApi(24)
+    @SuppressWarnings("deprecation")
+    @Override public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode) {
+        if (pluginActivity == null) super.onPictureInPictureModeChanged(isInPictureInPictureMode);
+        else pluginActivity.onPictureInPictureModeChanged(isInPictureInPictureMode);
+    }
+
+    @TargetApi(26)
+    @Override public void onPictureInPictureModeChanged(
+            boolean isInPictureInPictureMode, Configuration newConfig) {
+        if (pluginActivity == null) {
+            super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        } else {
+            pluginActivity.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        }
+    }
+
+    @TargetApi(29)
+    @Override public void onTopResumedActivityChanged(boolean isTopResumedActivity) {
+        if (pluginActivity == null) super.onTopResumedActivityChanged(isTopResumedActivity);
+        else pluginActivity.onTopResumedActivityChanged(isTopResumedActivity);
+    }
+
+    @Override public boolean onCreateOptionsMenu(Menu menu) {
+        return pluginActivity == null
+                ? super.onCreateOptionsMenu(menu) : pluginActivity.onCreateOptionsMenu(menu);
+    }
+
+    @Override public boolean onPrepareOptionsMenu(Menu menu) {
+        return pluginActivity == null
+                ? super.onPrepareOptionsMenu(menu) : pluginActivity.onPrepareOptionsMenu(menu);
+    }
+
+    @Override public boolean onOptionsItemSelected(MenuItem item) {
+        return pluginActivity == null
+                ? super.onOptionsItemSelected(item) : pluginActivity.onOptionsItemSelected(item);
+    }
+
+    @Override public void onOptionsMenuClosed(Menu menu) {
+        if (pluginActivity == null) super.onOptionsMenuClosed(menu);
+        else pluginActivity.onOptionsMenuClosed(menu);
+    }
+
+    @Override public void onCreateContextMenu(
+            ContextMenu menu, View view, ContextMenu.ContextMenuInfo menuInfo) {
+        if (pluginActivity == null) super.onCreateContextMenu(menu, view, menuInfo);
+        else pluginActivity.onCreateContextMenu(menu, view, menuInfo);
+    }
+
+    @Override public boolean onContextItemSelected(MenuItem item) {
+        return pluginActivity == null
+                ? super.onContextItemSelected(item) : pluginActivity.onContextItemSelected(item);
+    }
+
+    @Override public void onContextMenuClosed(Menu menu) {
+        if (pluginActivity == null) super.onContextMenuClosed(menu);
+        else pluginActivity.onContextMenuClosed(menu);
+    }
+
+    final boolean superDispatchTouchEvent(MotionEvent event) {
+        return super.dispatchTouchEvent(event);
+    }
+    final boolean superOnTouchEvent(MotionEvent event) { return super.onTouchEvent(event); }
+    final boolean superDispatchKeyEvent(KeyEvent event) { return super.dispatchKeyEvent(event); }
+    final boolean superOnKeyDown(int keyCode, KeyEvent event) {
+        return super.onKeyDown(keyCode, event);
+    }
+    final boolean superOnKeyUp(int keyCode, KeyEvent event) {
+        return super.onKeyUp(keyCode, event);
+    }
+    final boolean superOnKeyLongPress(int keyCode, KeyEvent event) {
+        return super.onKeyLongPress(keyCode, event);
+    }
+    final void superOnAttachedToWindow() { super.onAttachedToWindow(); }
+    final void superOnDetachedFromWindow() { super.onDetachedFromWindow(); }
+    @TargetApi(24)
+    @SuppressWarnings("deprecation")
+    final void superOnMultiWindowModeChanged(boolean isInMultiWindowMode) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode);
+    }
+    @TargetApi(26)
+    final void superOnMultiWindowModeChanged(
+            boolean isInMultiWindowMode, Configuration newConfig) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig);
+    }
+    @TargetApi(24)
+    @SuppressWarnings("deprecation")
+    final void superOnPictureInPictureModeChanged(boolean isInPictureInPictureMode) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode);
+    }
+    @TargetApi(26)
+    final void superOnPictureInPictureModeChanged(
+            boolean isInPictureInPictureMode, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+    }
+    @TargetApi(29)
+    final void superOnTopResumedActivityChanged(boolean isTopResumedActivity) {
+        super.onTopResumedActivityChanged(isTopResumedActivity);
+    }
+    final boolean superOnCreateOptionsMenu(Menu menu) { return super.onCreateOptionsMenu(menu); }
+    final boolean superOnPrepareOptionsMenu(Menu menu) {
+        return super.onPrepareOptionsMenu(menu);
+    }
+    final boolean superOnOptionsItemSelected(MenuItem item) {
+        return super.onOptionsItemSelected(item);
+    }
+    final void superOnOptionsMenuClosed(Menu menu) { super.onOptionsMenuClosed(menu); }
+    final void superOnCreateContextMenu(
+            ContextMenu menu, View view, ContextMenu.ContextMenuInfo menuInfo) {
+        super.onCreateContextMenu(menu, view, menuInfo);
+    }
+    final boolean superOnContextItemSelected(MenuItem item) {
+        return super.onContextItemSelected(item);
+    }
+    final void superOnContextMenuClosed(Menu menu) { super.onContextMenuClosed(menu); }
 
     final void superOnCreate(Bundle state) { super.onCreate(state); }
     final void superOnStart() { super.onStart(); }

@@ -25,7 +25,7 @@ import org.objectweb.asm.Type;
 
 public final class ActivityJarTransformerSelfTest {
     public static void main(String[] args) throws Exception {
-        require(ActivityJarTransformer.CURRENT_RUNTIME_ABI == 5,
+        require(ActivityJarTransformer.CURRENT_RUNTIME_ABI == 6,
                 "Activity runtime ABI must be bumped when the host/plugin bridge changes");
         Path root = Files.createTempDirectory("x2c-activity-transform-");
         try {
@@ -83,6 +83,7 @@ public final class ActivityJarTransformerSelfTest {
             verifyHostFallbackWithoutBusinessBase(root);
             verifyCompileOnlyStructuralClosure(root);
             verifyCompileOnlyAnonymousClassClosure(root);
+            verifyActivityApiPolicy(root);
             verifyFailClosed(root);
             System.out.println("ActivityJarTransformerSelfTest: passed");
         } finally {
@@ -998,6 +999,273 @@ public final class ActivityJarTransformerSelfTest {
                 "Generated registry contract is incomplete: " + methods);
         require(emittedRuntimeAbi[0] == ActivityJarTransformer.CURRENT_RUNTIME_ABI,
                 "Generated registry runtime ABI does not match the compiler ABI");
+    }
+
+    /** One call or override inside a synthesized plugin Activity. */
+    private interface ActivityBody {
+        void write(ClassWriter writer, String name);
+    }
+
+    private static void verifyActivityApiPolicy(Path root) throws Exception {
+        // Supported surface: forwarded callback override, redirected API (direct call and method
+        // reference) and a framework-typed helper receiving a runtime guard.
+        Path supported = root.resolve("policy-supported.jar");
+        try (JarOutputStream jar = new JarOutputStream(
+                new BufferedOutputStream(new FileOutputStream(supported.toFile())))) {
+            add(jar, "sample/PolicyActivity.class", policyActivity("sample/PolicyActivity",
+                    (writer, name) -> {
+                        MethodVisitor keyDown = writer.visitMethod(Opcodes.ACC_PUBLIC,
+                                "onKeyDown", "(ILandroid/view/KeyEvent;)Z", null, null);
+                        keyDown.visitCode();
+                        keyDown.visitVarInsn(Opcodes.ALOAD, 0);
+                        keyDown.visitVarInsn(Opcodes.ILOAD, 1);
+                        keyDown.visitVarInsn(Opcodes.ALOAD, 2);
+                        keyDown.visitMethodInsn(Opcodes.INVOKESPECIAL, "android/app/Activity",
+                                "onKeyDown", "(ILandroid/view/KeyEvent;)Z", false);
+                        keyDown.visitInsn(Opcodes.IRETURN);
+                        keyDown.visitMaxs(0, 0);
+                        keyDown.visitEnd();
+                        callingMethod(writer, "multiWindow", "()Z", Opcodes.INVOKEVIRTUAL, name,
+                                "isInMultiWindowMode", "()Z");
+                        MethodVisitor reference = writer.visitMethod(Opcodes.ACC_PUBLIC,
+                                "multiWindowSupplier", "()Ljava/util/function/Supplier;",
+                                null, null);
+                        reference.visitCode();
+                        reference.visitVarInsn(Opcodes.ALOAD, 0);
+                        reference.visitInvokeDynamicInsn("get",
+                                "(L" + name + ";)Ljava/util/function/Supplier;",
+                                LAMBDA_METAFACTORY,
+                                Type.getType("()Ljava/lang/Object;"),
+                                new Handle(Opcodes.H_INVOKEVIRTUAL, name,
+                                        "getReferrer", "()Landroid/net/Uri;", false),
+                                Type.getType("()Ljava/lang/Object;"));
+                        reference.visitInsn(Opcodes.ARETURN);
+                        reference.visitMaxs(0, 0);
+                        reference.visitEnd();
+                    }));
+            add(jar, "sample/PolicyHelper.class", activityHelper("sample/PolicyHelper"));
+        }
+        Path supportedOutput = root.resolve("policy-supported-output.jar");
+        new ActivityJarTransformer().transform(
+                supported.toFile(), supportedOutput.toFile(), "sample.plugin");
+        Map<String, byte[]> classes = readJar(supportedOutput.toFile());
+        Map<String, java.util.List<String>> activity =
+                calls(classes.get("sample/PolicyActivity.class"));
+        require(activity.get("onKeyDown").contains(
+                        "INVOKESPECIAL dev/x2c/plugin/runtime/PluginActivity.onKeyDown"
+                                + "(ILandroid/view/KeyEvent;)Z"),
+                "Forwarded callback super call must reach PluginActivity: " + activity);
+        require(activity.get("multiWindow").contains("INVOKESTATIC sample/PolicyActivity."
+                        + "x2c$activity$redirect$0(Landroid/app/Activity;)Z"),
+                "Redirected Activity API must call the synthetic helper: " + activity);
+        require(activity.get("multiWindowSupplier").contains(
+                        "HANDLE " + Opcodes.H_INVOKESTATIC + " sample/PolicyActivity."
+                                + "x2c$activity$redirect$1(Landroid/app/Activity;)"
+                                + "Landroid/net/Uri;"),
+                "Redirected method reference must target the synthetic helper: " + activity);
+        require(activity.get("x2c$activity$redirect$0").equals(Arrays.asList(
+                        "INVOKESTATIC dev/x2c/plugin/runtime/ActivityApiBridge.redirectTarget"
+                                + "(Landroid/app/Activity;)Landroid/app/Activity;",
+                        "INVOKEVIRTUAL android/app/Activity.isInMultiWindowMode()Z")),
+                "Redirect helper must run the API on the container: " + activity);
+        Map<String, java.util.List<String>> helper =
+                calls(classes.get("sample/PolicyHelper.class"));
+        require(helper.get("caller").contains("INVOKESTATIC sample/PolicyHelper."
+                        + "x2c$activity$guard$0(Landroid/app/Activity;)"
+                        + "Landroid/content/ComponentName;"),
+                "Framework-typed unsupported API needs a runtime guard: " + helper);
+        require(helper.get("x2c$activity$guard$0").contains(
+                        "INVOKESTATIC dev/x2c/plugin/runtime/ActivityApiBridge."
+                                + "requireFrameworkActivity(Landroid/app/Activity;"
+                                + "Ljava/lang/String;)Landroid/app/Activity;"),
+                "Guard helper must reject plugin receivers: " + helper);
+        require(helper.get("title").contains(
+                        "INVOKEVIRTUAL android/app/Activity.getWindow()Landroid/view/Window;"),
+                "APIs implemented by PluginActivity keep virtual dispatch: " + helper);
+        require(helper.get("multiWindow").contains("INVOKESTATIC sample/PolicyHelper."
+                        + "x2c$activity$redirect$1(Landroid/app/Activity;)Z"),
+                "Redirect applies to framework-typed receivers too: " + helper);
+
+        expectPolicyFailure(root, "policy-unsupported-call", (writer, name) ->
+                callingMethod(writer, "scene", "()Landroid/transition/Scene;",
+                        Opcodes.INVOKEVIRTUAL, name, "getContentScene",
+                        "()Landroid/transition/Scene;"),
+                "Unsupported Activity API on a plugin Activity: "
+                        + "getContentScene()Landroid/transition/Scene;");
+        expectPolicyFailure(root, "policy-denied-call", (writer, name) ->
+                callingMethod(writer, "caller", "()Landroid/content/ComponentName;",
+                        Opcodes.INVOKEVIRTUAL, name, "getCallingActivity",
+                        "()Landroid/content/ComponentName;"),
+                "pass caller identity in Intent extras");
+        expectPolicyFailure(root, "policy-super-call", (writer, name) ->
+                callingMethod(writer, "fragments", "()Landroid/app/FragmentManager;",
+                        Opcodes.INVOKESPECIAL, "android/app/Activity", "getFragmentManager",
+                        "()Landroid/app/FragmentManager;"),
+                "Framework Fragments are not supported");
+        expectPolicyFailure(root, "policy-unforwarded-override", (writer, name) ->
+                returningOverride(writer, "onKeyMultiple", "(IILandroid/view/KeyEvent;)Z"),
+                "overrides onKeyMultiple(IILandroid/view/KeyEvent;)Z, which the host container "
+                        + "never forwards");
+        expectPolicyFailure(root, "policy-redirect-override", (writer, name) ->
+                returningOverride(writer, "isInMultiWindowMode", "()Z"),
+                "overrides isInMultiWindowMode()Z");
+
+        // A newer compileSdk adds Activity methods; the platform JAR makes them checked.
+        Path futurePlatform = root.resolve("future-android.jar");
+        try (JarOutputStream jar = new JarOutputStream(
+                new BufferedOutputStream(new FileOutputStream(futurePlatform.toFile())))) {
+            ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+            writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "android/app/Activity", null,
+                    "java/lang/Object", null);
+            writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT,
+                    "futureActivityApi", "()V", null, null).visitEnd();
+            writer.visitEnd();
+            add(jar, "android/app/Activity.class", writer.toByteArray());
+        }
+        Path future = root.resolve("policy-future.jar");
+        try (JarOutputStream jar = new JarOutputStream(
+                new BufferedOutputStream(new FileOutputStream(future.toFile())))) {
+            add(jar, "sample/FutureActivity.class", policyActivity("sample/FutureActivity",
+                    (writer, name) -> callingMethod(writer, "future", "()V",
+                            Opcodes.INVOKEVIRTUAL, name, "futureActivityApi", "()V")));
+        }
+        new ActivityJarTransformer().transform(
+                future.toFile(), root.resolve("policy-future-unchecked.jar").toFile(),
+                "sample.plugin");
+        try {
+            new ActivityJarTransformer().transform(
+                    future.toFile(), Collections.<File>emptyList(), Collections.<File>emptyList(),
+                    Collections.singleton(futurePlatform.toFile()),
+                    root.resolve("policy-future-output.jar").toFile(), "sample.plugin");
+            throw new AssertionError("New compileSdk Activity API must be checked");
+        } catch (IllegalStateException expected) {
+            require(expected.getMessage().contains("futureActivityApi()V"),
+                    "Unexpected platform policy failure: " + expected.getMessage());
+        }
+    }
+
+    private static void expectPolicyFailure(
+            Path root, String label, ActivityBody body, String message) throws Exception {
+        Path input = root.resolve(label + ".jar");
+        String name = "sample/" + label.replace("-", "_");
+        try (JarOutputStream jar = new JarOutputStream(
+                new BufferedOutputStream(new FileOutputStream(input.toFile())))) {
+            add(jar, name + ".class", policyActivity(name, body));
+        }
+        expectFailure(input, root.resolve(label + "-output.jar"), message);
+    }
+
+    private static byte[] policyActivity(String name, ActivityBody body) {
+        ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
+                name, null, "android/app/Activity", null);
+        writer.visitAnnotation("Ldev/x2c/plugin/api/X2cPluginActivity;", false).visitEnd();
+        MethodVisitor constructor = writer.visitMethod(
+                Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        constructor.visitCode();
+        constructor.visitVarInsn(Opcodes.ALOAD, 0);
+        constructor.visitMethodInsn(
+                Opcodes.INVOKESPECIAL, "android/app/Activity", "<init>", "()V", false);
+        constructor.visitInsn(Opcodes.RETURN);
+        constructor.visitMaxs(0, 0);
+        constructor.visitEnd();
+        body.write(writer, name);
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    /** {@code R method() { return this.<api>(); }} through the given owner and opcode. */
+    private static void callingMethod(
+            ClassWriter writer, String method, String descriptor, int opcode,
+            String owner, String api, String apiDescriptor) {
+        MethodVisitor visitor = writer.visitMethod(
+                Opcodes.ACC_PUBLIC, method, descriptor, null, null);
+        visitor.visitCode();
+        visitor.visitVarInsn(Opcodes.ALOAD, 0);
+        visitor.visitMethodInsn(opcode, owner, api, apiDescriptor, false);
+        Type returnType = Type.getReturnType(descriptor);
+        visitor.visitInsn(returnType.getOpcode(Opcodes.IRETURN));
+        visitor.visitMaxs(0, 0);
+        visitor.visitEnd();
+    }
+
+    private static void returningOverride(ClassWriter writer, String method, String descriptor) {
+        MethodVisitor visitor = writer.visitMethod(
+                Opcodes.ACC_PUBLIC, method, descriptor, null, null);
+        visitor.visitCode();
+        visitor.visitInsn(Opcodes.ICONST_0);
+        visitor.visitInsn(Opcodes.IRETURN);
+        visitor.visitMaxs(0, 0);
+        visitor.visitEnd();
+    }
+
+    private static byte[] activityHelper(String name) {
+        ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, name, null, "java/lang/Object", null);
+        String[][] methods = {
+                {"caller", "getCallingActivity", "()Landroid/content/ComponentName;"},
+                {"title", "getWindow", "()Landroid/view/Window;"},
+                {"multiWindow", "isInMultiWindowMode", "()Z"},
+        };
+        for (String[] method : methods) {
+            String returnDescriptor = method[2].substring(method[2].indexOf(')') + 1);
+            MethodVisitor visitor = writer.visitMethod(
+                    Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, method[0],
+                    "(Landroid/app/Activity;)" + returnDescriptor, null, null);
+            visitor.visitCode();
+            visitor.visitVarInsn(Opcodes.ALOAD, 0);
+            visitor.visitMethodInsn(Opcodes.INVOKEVIRTUAL,
+                    "android/app/Activity", method[1], method[2], false);
+            visitor.visitInsn(Type.getType(returnDescriptor).getOpcode(Opcodes.IRETURN));
+            visitor.visitMaxs(0, 0);
+            visitor.visitEnd();
+        }
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    private static final String[] INVOKE_NAMES = {
+            "INVOKEVIRTUAL", "INVOKESPECIAL", "INVOKESTATIC", "INVOKEINTERFACE"};
+
+    /** Method name -> invoke instructions and invokedynamic implementation handles. */
+    private static Map<String, java.util.List<String>> calls(byte[] bytes) {
+        require(bytes != null, "Missing transformed class");
+        final Map<String, java.util.List<String>> result =
+                new HashMap<String, java.util.List<String>>();
+        new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override public MethodVisitor visitMethod(
+                    int access, String name, String descriptor, String signature,
+                    String[] exceptions) {
+                final java.util.List<String> instructions = new java.util.ArrayList<String>();
+                result.put(name, instructions);
+                if (name.startsWith("x2c$activity$")) {
+                    int expected = Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC
+                            | Opcodes.ACC_SYNTHETIC;
+                    require(access == expected, "Synthetic helper has wrong access: " + name);
+                }
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override public void visitMethodInsn(
+                            int opcode, String owner, String method, String desc,
+                            boolean isInterface) {
+                        instructions.add(INVOKE_NAMES[opcode - Opcodes.INVOKEVIRTUAL]
+                                + " " + owner + "." + method + desc);
+                    }
+
+                    @Override public void visitInvokeDynamicInsn(
+                            String method, String desc, Handle bootstrap, Object... arguments) {
+                        for (Object argument : arguments) {
+                            if (argument instanceof Handle) {
+                                Handle handle = (Handle) argument;
+                                instructions.add("HANDLE " + handle.getTag() + " "
+                                        + handle.getOwner() + "." + handle.getName()
+                                        + handle.getDesc());
+                            }
+                        }
+                    }
+                };
+            }
+        }, 0);
+        return result;
     }
 
     private static void verifyFailClosed(Path root) throws Exception {

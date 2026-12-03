@@ -1,7 +1,9 @@
 package dev.x2c.fixture.secondary;
 
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.KeyEvent;
 import android.view.View;
 import android.widget.TextView;
 import dev.x2c.fixture.businessbase.BusinessBaseActivity;
@@ -16,6 +18,8 @@ public abstract class LaunchModeActivityBase extends BusinessBaseActivity {
     private TextView status;
     private int createSequence;
     private int newIntentSequence;
+    private boolean attachedToWindow;
+    private String lastKeyUp = "none";
 
     protected abstract String launchModeName();
 
@@ -49,6 +53,30 @@ public abstract class LaunchModeActivityBase extends BusinessBaseActivity {
         render("onNewIntent: " + intent.getStringExtra(EXTRA_ORIGIN));
     }
 
+    // Forwarded callbacks and container-redirected APIs from the plugin Activity proxy table.
+    @Override public void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        attachedToWindow = true;
+        render("onAttachedToWindow");
+    }
+
+    @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
+        lastKeyUp = KeyEvent.keyCodeToString(keyCode);
+        return super.onKeyUp(keyCode, event);
+    }
+
+    @Override public void finish() {
+        LaunchModeState.finished(launchModeName());
+        super.finish();
+    }
+
+    private String proxyProbe() {
+        String multiWindow = Build.VERSION.SDK_INT >= 24
+                ? String.valueOf(isInMultiWindowMode()) : "n/a";
+        return "proxy: attached=" + attachedToWindow + " · focus=" + hasWindowFocus()
+                + " · multiWindow=" + multiWindow + " · keyUp=" + lastKeyUp;
+    }
+
     private void render(String event) {
         String origin = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_ORIGIN);
         status.setText("event=" + event
@@ -56,6 +84,7 @@ public abstract class LaunchModeActivityBase extends BusinessBaseActivity {
                 + " · taskId=" + getTaskId()
                 + "\ncreate#=" + createSequence + " · newIntent#=" + newIntentSequence
                 + "\norigin=" + origin
+                + "\n" + proxyProbe()
                 + "\n" + businessBaseSummary()
                 + "\n\n" + LaunchModeState.summary());
     }

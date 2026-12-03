@@ -74,3 +74,38 @@ val runtimeCoreTest by tasks.registering(JavaExec::class) {
 tasks.named("check") {
     dependsOn(runtimeCoreTest)
 }
+
+// Verifies the compiler's plugin Activity proxy table against PluginActivity,
+// PluginContainerActivity and the compileSdk android.jar. After a compileSdk upgrade, review the
+// reported Activity API diff and regenerate the snapshot with -Px2c.updateActivityApi=true.
+val compileActivityApiPolicyTest by tasks.registering(JavaCompile::class) {
+    source(layout.projectDirectory.dir("src/policyTest/java"))
+    classpath = files()
+    destinationDirectory.set(layout.buildDirectory.dir("activity-api-policy-test/classes"))
+    options.release.set(8)
+}
+
+val activityApiPolicyTest by tasks.registering(JavaExec::class) {
+    group = "verification"
+    val runtimeJavac = tasks.named<JavaCompile>("compileReleaseJavaWithJavac")
+    dependsOn(compileActivityApiPolicyTest, runtimeJavac)
+    classpath = files(
+        compileActivityApiPolicyTest.flatMap { it.destinationDirectory },
+        runtimeJavac.flatMap { it.destinationDirectory },
+        runtimeJavac.map { it.classpath },
+        provider { android.bootClasspath },
+    )
+    mainClass.set("dev.x2c.plugin.runtime.ActivityApiPolicyTest")
+    val compilerResources = rootProject.layout.projectDirectory.dir(
+        "x2c-gradle-plugin/activity-compiler/src/main/resources/dev/x2c/plugin/compiler",
+    )
+    args(
+        compilerResources.file("plugin-activity-api.txt").asFile.absolutePath,
+        compilerResources.file("activity-api.txt").asFile.absolutePath,
+        (findProperty("x2c.updateActivityApi") ?: "false").toString(),
+    )
+}
+
+tasks.named("check") {
+    dependsOn(activityApiPolicyTest)
+}

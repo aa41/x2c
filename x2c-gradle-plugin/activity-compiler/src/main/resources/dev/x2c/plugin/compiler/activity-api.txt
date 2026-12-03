@@ -1,0 +1,291 @@
+# android.app.Activity instance API snapshot (compileSdk 36).
+# Regenerate: ./gradlew :x2c-plugin-runtime:activityApiPolicyTest -Px2c.updateActivityApi=true
+protected attachBaseContext(Landroid/content/Context;)V
+protected onActivityResult(IILandroid/content/Intent;)V
+protected onApplyThemeResource(Landroid/content/res/Resources$Theme;IZ)V
+protected onChildTitleChanged(Landroid/app/Activity;Ljava/lang/CharSequence;)V
+protected onCreate(Landroid/os/Bundle;)V
+protected onCreateDialog(I)Landroid/app/Dialog;
+protected onCreateDialog(ILandroid/os/Bundle;)Landroid/app/Dialog;
+protected onDestroy()V
+protected onNewIntent(Landroid/content/Intent;)V
+protected onPause()V
+protected onPostCreate(Landroid/os/Bundle;)V
+protected onPostResume()V
+protected onPrepareDialog(ILandroid/app/Dialog;)V
+protected onPrepareDialog(ILandroid/app/Dialog;Landroid/os/Bundle;)V
+protected onRestart()V
+protected onRestoreInstanceState(Landroid/os/Bundle;)V
+protected onResume()V
+protected onSaveInstanceState(Landroid/os/Bundle;)V
+protected onStart()V
+protected onStop()V
+protected onTitleChanged(Ljava/lang/CharSequence;I)V
+protected onUserLeaveHint()V
+public addContentView(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V
+public clearOverrideActivityTransition(I)V
+public closeContextMenu()V
+public closeOptionsMenu()V
+public createPendingResult(ILandroid/content/Intent;I)Landroid/app/PendingIntent;
+public dispatchGenericMotionEvent(Landroid/view/MotionEvent;)Z
+public dispatchKeyEvent(Landroid/view/KeyEvent;)Z
+public dispatchKeyShortcutEvent(Landroid/view/KeyEvent;)Z
+public dispatchPopulateAccessibilityEvent(Landroid/view/accessibility/AccessibilityEvent;)Z
+public dispatchTouchEvent(Landroid/view/MotionEvent;)Z
+public dispatchTrackballEvent(Landroid/view/MotionEvent;)Z
+public dump(Ljava/lang/String;Ljava/io/FileDescriptor;Ljava/io/PrintWriter;[Ljava/lang/String;)V
+public enterPictureInPictureMode()V
+public enterPictureInPictureMode(Landroid/app/PictureInPictureParams;)Z
+public final dismissDialog(I)V
+public final dismissKeyboardShortcutsHelper()V
+public final getApplication()Landroid/app/Application;
+public final getMediaController()Landroid/media/session/MediaController;
+public final getParent()Landroid/app/Activity;
+public final getSearchEvent()Landroid/view/SearchEvent;
+public final getSplashScreen()Landroid/window/SplashScreen;
+public final getTitle()Ljava/lang/CharSequence;
+public final getTitleColor()I
+public final getVolumeControlStream()I
+public final isChild()Z
+public final managedQuery(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;
+public final removeDialog(I)V
+public final requestOpenInBrowserEducation()V
+public final requestPermissions([Ljava/lang/String;I)V
+public final requestPermissions([Ljava/lang/String;II)V
+public final requestShowKeyboardShortcuts()V
+public final requestWindowFeature(I)Z
+public final requireViewById(I)Landroid/view/View;
+public final runOnUiThread(Ljava/lang/Runnable;)V
+public final setDefaultKeyMode(I)V
+public final setFeatureDrawable(ILandroid/graphics/drawable/Drawable;)V
+public final setFeatureDrawableAlpha(II)V
+public final setFeatureDrawableResource(II)V
+public final setFeatureDrawableUri(ILandroid/net/Uri;)V
+public final setMediaController(Landroid/media/session/MediaController;)V
+public final setProgress(I)V
+public final setProgressBarIndeterminate(Z)V
+public final setProgressBarIndeterminateVisibility(Z)V
+public final setProgressBarVisibility(Z)V
+public final setResult(I)V
+public final setResult(ILandroid/content/Intent;)V
+public final setSecondaryProgress(I)V
+public final setVolumeControlStream(I)V
+public final showDialog(I)V
+public final showDialog(ILandroid/os/Bundle;)Z
+public findViewById(I)Landroid/view/View;
+public finish()V
+public finishActivity(I)V
+public finishActivityFromChild(Landroid/app/Activity;I)V
+public finishAffinity()V
+public finishAfterTransition()V
+public finishAndRemoveTask()V
+public finishFromChild(Landroid/app/Activity;)V
+public getActionBar()Landroid/app/ActionBar;
+public getCaller()Landroid/app/ComponentCaller;
+public getCallingActivity()Landroid/content/ComponentName;
+public getCallingPackage()Ljava/lang/String;
+public getChangingConfigurations()I
+public getComponentName()Landroid/content/ComponentName;
+public getContentScene()Landroid/transition/Scene;
+public getContentTransitionManager()Landroid/transition/TransitionManager;
+public getCurrentCaller()Landroid/app/ComponentCaller;
+public getCurrentFocus()Landroid/view/View;
+public getFragmentManager()Landroid/app/FragmentManager;
+public getInitialCaller()Landroid/app/ComponentCaller;
+public getIntent()Landroid/content/Intent;
+public getLastNonConfigurationInstance()Ljava/lang/Object;
+public getLaunchedFromPackage()Ljava/lang/String;
+public getLaunchedFromUid()I
+public getLayoutInflater()Landroid/view/LayoutInflater;
+public getLoaderManager()Landroid/app/LoaderManager;
+public getLocalClassName()Ljava/lang/String;
+public getMaxNumPictureInPictureActions()I
+public getMenuInflater()Landroid/view/MenuInflater;
+public getOnBackInvokedDispatcher()Landroid/window/OnBackInvokedDispatcher;
+public getParentActivityIntent()Landroid/content/Intent;
+public getPreferences(I)Landroid/content/SharedPreferences;
+public getReferrer()Landroid/net/Uri;
+public getRequestedOrientation()I
+public getSystemService(Ljava/lang/String;)Ljava/lang/Object;
+public getTaskId()I
+public getVoiceInteractor()Landroid/app/VoiceInteractor;
+public getWindow()Landroid/view/Window;
+public getWindowManager()Landroid/view/WindowManager;
+public hasWindowFocus()Z
+public invalidateOptionsMenu()V
+public isActivityTransitionRunning()Z
+public isChangingConfigurations()Z
+public isDestroyed()Z
+public isFinishing()Z
+public isImmersive()Z
+public isInMultiWindowMode()Z
+public isInPictureInPictureMode()Z
+public isLaunchedFromBubble()Z
+public isLocalVoiceInteractionSupported()Z
+public isTaskRoot()Z
+public isVoiceInteraction()Z
+public isVoiceInteractionRoot()Z
+public moveTaskToBack(Z)Z
+public navigateUpTo(Landroid/content/Intent;)Z
+public navigateUpToFromChild(Landroid/app/Activity;Landroid/content/Intent;)Z
+public onActionModeFinished(Landroid/view/ActionMode;)V
+public onActionModeStarted(Landroid/view/ActionMode;)V
+public onActivityReenter(ILandroid/content/Intent;)V
+public onActivityResult(IILandroid/content/Intent;Landroid/app/ComponentCaller;)V
+public onAttachFragment(Landroid/app/Fragment;)V
+public onAttachedToWindow()V
+public onBackPressed()V
+public onConfigurationChanged(Landroid/content/res/Configuration;)V
+public onContentChanged()V
+public onContextItemSelected(Landroid/view/MenuItem;)Z
+public onContextMenuClosed(Landroid/view/Menu;)V
+public onCreate(Landroid/os/Bundle;Landroid/os/PersistableBundle;)V
+public onCreateContextMenu(Landroid/view/ContextMenu;Landroid/view/View;Landroid/view/ContextMenu$ContextMenuInfo;)V
+public onCreateDescription()Ljava/lang/CharSequence;
+public onCreateNavigateUpTaskStack(Landroid/app/TaskStackBuilder;)V
+public onCreateOptionsMenu(Landroid/view/Menu;)Z
+public onCreatePanelMenu(ILandroid/view/Menu;)Z
+public onCreatePanelView(I)Landroid/view/View;
+public onCreateThumbnail(Landroid/graphics/Bitmap;Landroid/graphics/Canvas;)Z
+public onCreateView(Landroid/view/View;Ljava/lang/String;Landroid/content/Context;Landroid/util/AttributeSet;)Landroid/view/View;
+public onCreateView(Ljava/lang/String;Landroid/content/Context;Landroid/util/AttributeSet;)Landroid/view/View;
+public onDetachedFromWindow()V
+public onEnterAnimationComplete()V
+public onGenericMotionEvent(Landroid/view/MotionEvent;)Z
+public onGetDirectActions(Landroid/os/CancellationSignal;Ljava/util/function/Consumer;)V
+public onKeyDown(ILandroid/view/KeyEvent;)Z
+public onKeyLongPress(ILandroid/view/KeyEvent;)Z
+public onKeyMultiple(IILandroid/view/KeyEvent;)Z
+public onKeyShortcut(ILandroid/view/KeyEvent;)Z
+public onKeyUp(ILandroid/view/KeyEvent;)Z
+public onLocalVoiceInteractionStarted()V
+public onLocalVoiceInteractionStopped()V
+public onLowMemory()V
+public onMenuItemSelected(ILandroid/view/MenuItem;)Z
+public onMenuOpened(ILandroid/view/Menu;)Z
+public onMultiWindowModeChanged(Z)V
+public onMultiWindowModeChanged(ZLandroid/content/res/Configuration;)V
+public onNavigateUp()Z
+public onNavigateUpFromChild(Landroid/app/Activity;)Z
+public onNewIntent(Landroid/content/Intent;Landroid/app/ComponentCaller;)V
+public onOptionsItemSelected(Landroid/view/MenuItem;)Z
+public onOptionsMenuClosed(Landroid/view/Menu;)V
+public onPanelClosed(ILandroid/view/Menu;)V
+public onPerformDirectAction(Ljava/lang/String;Landroid/os/Bundle;Landroid/os/CancellationSignal;Ljava/util/function/Consumer;)V
+public onPictureInPictureModeChanged(Z)V
+public onPictureInPictureModeChanged(ZLandroid/content/res/Configuration;)V
+public onPictureInPictureRequested()Z
+public onPictureInPictureUiStateChanged(Landroid/app/PictureInPictureUiState;)V
+public onPostCreate(Landroid/os/Bundle;Landroid/os/PersistableBundle;)V
+public onPrepareNavigateUpTaskStack(Landroid/app/TaskStackBuilder;)V
+public onPrepareOptionsMenu(Landroid/view/Menu;)Z
+public onPreparePanel(ILandroid/view/View;Landroid/view/Menu;)Z
+public onProvideAssistContent(Landroid/app/assist/AssistContent;)V
+public onProvideAssistData(Landroid/os/Bundle;)V
+public onProvideKeyboardShortcuts(Ljava/util/List;Landroid/view/Menu;I)V
+public onProvideReferrer()Landroid/net/Uri;
+public onRequestPermissionsResult(I[Ljava/lang/String;[I)V
+public onRequestPermissionsResult(I[Ljava/lang/String;[II)V
+public onRestoreInstanceState(Landroid/os/Bundle;Landroid/os/PersistableBundle;)V
+public onRetainNonConfigurationInstance()Ljava/lang/Object;
+public onSaveInstanceState(Landroid/os/Bundle;Landroid/os/PersistableBundle;)V
+public onSearchRequested()Z
+public onSearchRequested(Landroid/view/SearchEvent;)Z
+public onStateNotSaved()V
+public onTopResumedActivityChanged(Z)V
+public onTouchEvent(Landroid/view/MotionEvent;)Z
+public onTrackballEvent(Landroid/view/MotionEvent;)Z
+public onTrimMemory(I)V
+public onUserInteraction()V
+public onVisibleBehindCanceled()V
+public onWindowAttributesChanged(Landroid/view/WindowManager$LayoutParams;)V
+public onWindowFocusChanged(Z)V
+public onWindowStartingActionMode(Landroid/view/ActionMode$Callback;)Landroid/view/ActionMode;
+public onWindowStartingActionMode(Landroid/view/ActionMode$Callback;I)Landroid/view/ActionMode;
+public openContextMenu(Landroid/view/View;)V
+public openOptionsMenu()V
+public overrideActivityTransition(III)V
+public overrideActivityTransition(IIII)V
+public overridePendingTransition(II)V
+public overridePendingTransition(III)V
+public postponeEnterTransition()V
+public recreate()V
+public registerActivityLifecycleCallbacks(Landroid/app/Application$ActivityLifecycleCallbacks;)V
+public registerComponentCallbacks(Landroid/content/ComponentCallbacks;)V
+public registerForContextMenu(Landroid/view/View;)V
+public registerScreenCaptureCallback(Ljava/util/concurrent/Executor;Landroid/app/Activity$ScreenCaptureCallback;)V
+public releaseInstance()Z
+public reportFullyDrawn()V
+public requestDragAndDropPermissions(Landroid/view/DragEvent;)Landroid/view/DragAndDropPermissions;
+public requestFullscreenMode(ILandroid/os/OutcomeReceiver;)V
+public requestVisibleBehind(Z)Z
+public setActionBar(Landroid/widget/Toolbar;)V
+public setAllowCrossUidActivitySwitchFromBelow(Z)V
+public setContentTransitionManager(Landroid/transition/TransitionManager;)V
+public setContentView(I)V
+public setContentView(Landroid/view/View;)V
+public setContentView(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V
+public setEnterSharedElementCallback(Landroid/app/SharedElementCallback;)V
+public setExitSharedElementCallback(Landroid/app/SharedElementCallback;)V
+public setFinishOnTouchOutside(Z)V
+public setImmersive(Z)V
+public setInheritShowWhenLocked(Z)V
+public setIntent(Landroid/content/Intent;)V
+public setIntent(Landroid/content/Intent;Landroid/app/ComponentCaller;)V
+public setLocusContext(Landroid/content/LocusId;Landroid/os/Bundle;)V
+public setPictureInPictureParams(Landroid/app/PictureInPictureParams;)V
+public setRecentsScreenshotEnabled(Z)V
+public setRequestedOrientation(I)V
+public setShouldDockBigOverlays(Z)V
+public setShowWhenLocked(Z)V
+public setTaskDescription(Landroid/app/ActivityManager$TaskDescription;)V
+public setTheme(I)V
+public setTitle(I)V
+public setTitle(Ljava/lang/CharSequence;)V
+public setTitleColor(I)V
+public setTranslucent(Z)Z
+public setTurnScreenOn(Z)V
+public setVisible(Z)V
+public setVrModeEnabled(ZLandroid/content/ComponentName;)V
+public shouldDockBigOverlays()Z
+public shouldShowRequestPermissionRationale(Ljava/lang/String;)Z
+public shouldShowRequestPermissionRationale(Ljava/lang/String;I)Z
+public shouldUpRecreateTask(Landroid/content/Intent;)Z
+public showAssist(Landroid/os/Bundle;)Z
+public showLockTaskEscapeMessage()V
+public startActionMode(Landroid/view/ActionMode$Callback;)Landroid/view/ActionMode;
+public startActionMode(Landroid/view/ActionMode$Callback;I)Landroid/view/ActionMode;
+public startActivities([Landroid/content/Intent;)V
+public startActivities([Landroid/content/Intent;Landroid/os/Bundle;)V
+public startActivity(Landroid/content/Intent;)V
+public startActivity(Landroid/content/Intent;Landroid/os/Bundle;)V
+public startActivityForResult(Landroid/content/Intent;I)V
+public startActivityForResult(Landroid/content/Intent;ILandroid/os/Bundle;)V
+public startActivityFromChild(Landroid/app/Activity;Landroid/content/Intent;I)V
+public startActivityFromChild(Landroid/app/Activity;Landroid/content/Intent;ILandroid/os/Bundle;)V
+public startActivityFromFragment(Landroid/app/Fragment;Landroid/content/Intent;I)V
+public startActivityFromFragment(Landroid/app/Fragment;Landroid/content/Intent;ILandroid/os/Bundle;)V
+public startActivityIfNeeded(Landroid/content/Intent;I)Z
+public startActivityIfNeeded(Landroid/content/Intent;ILandroid/os/Bundle;)Z
+public startIntentSender(Landroid/content/IntentSender;Landroid/content/Intent;III)V
+public startIntentSender(Landroid/content/IntentSender;Landroid/content/Intent;IIILandroid/os/Bundle;)V
+public startIntentSenderForResult(Landroid/content/IntentSender;ILandroid/content/Intent;III)V
+public startIntentSenderForResult(Landroid/content/IntentSender;ILandroid/content/Intent;IIILandroid/os/Bundle;)V
+public startIntentSenderFromChild(Landroid/app/Activity;Landroid/content/IntentSender;ILandroid/content/Intent;III)V
+public startIntentSenderFromChild(Landroid/app/Activity;Landroid/content/IntentSender;ILandroid/content/Intent;IIILandroid/os/Bundle;)V
+public startLocalVoiceInteraction(Landroid/os/Bundle;)V
+public startLockTask()V
+public startManagingCursor(Landroid/database/Cursor;)V
+public startNextMatchingActivity(Landroid/content/Intent;)Z
+public startNextMatchingActivity(Landroid/content/Intent;Landroid/os/Bundle;)Z
+public startPostponedEnterTransition()V
+public startSearch(Ljava/lang/String;ZLandroid/os/Bundle;Z)V
+public stopLocalVoiceInteraction()V
+public stopLockTask()V
+public stopManagingCursor(Landroid/database/Cursor;)V
+public takeKeyEvents(Z)V
+public triggerSearch(Ljava/lang/String;Landroid/os/Bundle;)V
+public unregisterActivityLifecycleCallbacks(Landroid/app/Application$ActivityLifecycleCallbacks;)V
+public unregisterComponentCallbacks(Landroid/content/ComponentCallbacks;)V
+public unregisterForContextMenu(Landroid/view/View;)V
+public unregisterScreenCaptureCallback(Landroid/app/Activity$ScreenCaptureCallback;)V

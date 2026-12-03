@@ -67,6 +67,8 @@ public final class X2cActivityPlugin implements Plugin<Project> {
                             // compile/runtime JAR paths still cannot duplicate packaged classes.
                             task.getCompileOnlyArtifacts().from(
                                     compileDependencyClasses(variant).minus(runtimeClasses));
+                            task.getPlatformArtifacts().from(
+                                    project.provider(android::getBootClasspath));
                             task.getForbiddenDependencyPayloads().from(
                                     runtimeDependencyArtifact(variant, "android-res"),
                                     runtimeDependencyArtifact(variant, "android-assets"),

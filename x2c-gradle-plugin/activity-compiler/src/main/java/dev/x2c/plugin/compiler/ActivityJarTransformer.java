@@ -26,7 +26,7 @@ import org.objectweb.asm.Opcodes;
 /** Converts annotated Android components and emits one direct-constructor component factory. */
 public final class ActivityJarTransformer {
     /** Host/plugin bytecode protocol emitted by this compiler. */
-    public static final int CURRENT_RUNTIME_ABI = 5;
+    public static final int CURRENT_RUNTIME_ABI = 6;
 
     public static final String REGISTRY_CLASS_NAME =
             "dev.x2c.generated.plugin.ComponentRegistry";
@@ -61,6 +61,21 @@ public final class ActivityJarTransformer {
             File inputJar,
             Collection<File> dependencyArtifacts,
             Collection<File> compileOnlyArtifacts,
+            File outputJar,
+            String pluginId) throws IOException {
+        return transform(inputJar, dependencyArtifacts, compileOnlyArtifacts,
+                Collections.<File>emptyList(), outputJar, pluginId);
+    }
+
+    /**
+     * @param platformArtifacts compileSdk boot classpath. Its {@code android.app.Activity} methods
+     *     are added to the bundled API snapshot so a newer SDK cannot introduce unchecked APIs.
+     */
+    public ActivityTransformResult transform(
+            File inputJar,
+            Collection<File> dependencyArtifacts,
+            Collection<File> compileOnlyArtifacts,
+            Collection<File> platformArtifacts,
             File outputJar,
             String pluginId) throws IOException {
         if (pluginId == null || !pluginId.matches("[A-Za-z0-9._-]+")) {
@@ -129,6 +144,9 @@ public final class ActivityJarTransformer {
                     "No @X2cPlugin* Android components found in " + inputJar.getAbsolutePath());
         }
         validateComponentCoverage(models, ancestors);
+        ActivityApiPolicy activityPolicy = ActivityApiPolicy.load(platformArtifacts);
+        validateActivityOverrides(models, hierarchies.get(ComponentKind.ACTIVITY), activityPolicy);
+        ActivityBytecodeRewriter.ClassShapes shapes = classShapes(models);
         Collections.sort(activities);
         Collections.sort(services);
         Collections.sort(receivers);
@@ -148,7 +166,9 @@ public final class ActivityJarTransformer {
                     hierarchies.get(ComponentKind.ACTIVITY),
                     hierarchies.get(ComponentKind.SERVICE),
                     hierarchies.get(ComponentKind.RECEIVER),
-                    hierarchies.get(ComponentKind.PROVIDER)));
+                    hierarchies.get(ComponentKind.PROVIDER),
+                    activityPolicy,
+                    shapes));
         }
         if (output.containsKey(REGISTRY_INTERNAL_NAME + ".class")) {
             throw new IllegalStateException(
@@ -201,6 +221,12 @@ public final class ActivityJarTransformer {
                 if ("<init>".equals(name) && "()V".equals(descriptor)
                         && (access & Opcodes.ACC_PUBLIC) != 0) {
                     model.publicNoArgConstructor = true;
+                }
+                if ((access & Opcodes.ACC_STATIC) == 0 && !"<init>".equals(name)) {
+                    model.instanceMethods.add(name + descriptor);
+                    if (ActivityApiPolicy.isInstanceApi(access, name)) {
+                        model.overridableMethods.add(name + descriptor);
+                    }
                 }
                 return null;
             }
@@ -298,6 +324,37 @@ public final class ActivityJarTransformer {
                 }
             }
         }
+    }
+
+    /**
+     * A plugin Activity only receives the framework callbacks that the host container forwards.
+     * Overriding any other Activity method would compile but silently never run.
+     */
+    private static void validateActivityOverrides(
+            Map<String, ClassModel> models, Set<String> activityHierarchy,
+            ActivityApiPolicy policy) {
+        Set<String> sorted = new java.util.TreeSet<String>(activityHierarchy);
+        for (String className : sorted) {
+            ClassModel model = models.get(className + ".class");
+            if (model == null) continue;
+            for (String signature : new java.util.TreeSet<String>(model.overridableMethods)) {
+                ActivityApiPolicy.ActivityMethod method = policy.activityMethod(signature);
+                if (method != null && !method.isFinal && !policy.isOverriddenByRuntime(signature)) {
+                    throw new IllegalStateException(
+                            policy.unsupportedOverrideMessage(signature, className));
+                }
+            }
+        }
+    }
+
+    private static ActivityBytecodeRewriter.ClassShapes classShapes(Map<String, ClassModel> models) {
+        Map<String, String> superNames = new HashMap<String, String>();
+        Map<String, Set<String>> methods = new HashMap<String, Set<String>>();
+        for (ClassModel model : models.values()) {
+            superNames.put(model.name, model.superName);
+            methods.put(model.name, model.instanceMethods);
+        }
+        return new ActivityBytecodeRewriter.ClassShapes(superNames, methods);
     }
 
     private static boolean isSubclass(
@@ -412,5 +469,7 @@ public final class ActivityJarTransformer {
         String authority;
         ComponentKind kind;
         boolean publicNoArgConstructor;
+        final Set<String> instanceMethods = new HashSet<String>();
+        final Set<String> overridableMethods = new HashSet<String>();
     }
 }

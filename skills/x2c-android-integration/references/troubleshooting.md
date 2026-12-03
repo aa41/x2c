@@ -76,6 +76,16 @@ Every simultaneously installed plugin needs a unique stable `pluginId` and gener
 loaded ID cannot be hot-replaced. Increment the signed version for changed bytes and restart the
 process. Duplicate generated module registration should remain a hard failure.
 
+### `Unsupported Activity API on a plugin Activity` / `overrides ..., which the host container never forwards`
+
+The plugin delegate is never attached by the framework, so only Activity APIs in the proxy table
+(`activity-compiler/.../plugin-activity-api.txt`) are allowed. Use a listed callback or API, call
+`getContainerActivity().xxx(...)` when running the API on the host container is correct, or add the
+API to the table together with PluginActivity/PluginContainerActivity support (runtime ABI bump).
+A runtime `UnsupportedOperationException` from `ActivityApiBridge.requireFrameworkActivity` means a
+helper received the plugin delegate through an `Activity`-typed parameter; pass
+`getContainerActivity()` or use a supported API.
+
 ### Plugin Activity starts but behaves unlike a real Activity
 
 The business object is a delegate attached to a real host container. Check the documented bridged

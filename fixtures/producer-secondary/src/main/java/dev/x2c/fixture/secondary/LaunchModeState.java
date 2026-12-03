@@ -7,6 +7,7 @@ import java.util.Map;
 final class LaunchModeState {
     private static final Map<String, Integer> CREATES = new LinkedHashMap<String, Integer>();
     private static final Map<String, Integer> NEW_INTENTS = new LinkedHashMap<String, Integer>();
+    private static final Map<String, Integer> FINISHES = new LinkedHashMap<String, Integer>();
 
     private LaunchModeState() {}
 
@@ -22,8 +23,13 @@ final class LaunchModeState {
         return value;
     }
 
+    /** Counts plugin finish() overrides, including finishes started by system back. */
+    static synchronized void finished(String mode) {
+        FINISHES.put(mode, Integer.valueOf(value(FINISHES, mode) + 1));
+    }
+
     static synchronized String summary() {
-        return "create=" + CREATES + "\nnewIntent=" + NEW_INTENTS;
+        return "create=" + CREATES + "\nnewIntent=" + NEW_INTENTS + "\nfinish=" + FINISHES;
     }
 
     private static int value(Map<String, Integer> values, String key) {

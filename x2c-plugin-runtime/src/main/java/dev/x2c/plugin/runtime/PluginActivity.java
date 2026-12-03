@@ -17,8 +17,13 @@ import android.media.session.MediaController;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.ContextMenu;
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
+import android.view.Menu;
 import android.view.MenuInflater;
+import android.view.MenuItem;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -221,8 +226,12 @@ public abstract class PluginActivity extends Activity {
         requireContainer().setFinishOnTouchOutside(finish);
     }
 
+    /**
+     * The container routes every finish, including framework back handling, through this method so
+     * a plugin override (for example an exit transition) runs exactly like on a native Activity.
+     */
     @Override public void finish() {
-        requireContainer().finish();
+        requireContainer().superFinish();
     }
 
     @Override public void finishAffinity() {
@@ -555,6 +564,82 @@ public abstract class PluginActivity extends Activity {
     }
     @Override protected void onUserLeaveHint() {
         requireContainer().superOnUserLeaveHint();
+    }
+
+    // Input and window callbacks forwarded by PluginContainerActivity. Each root implementation
+    // runs the framework behavior on the container, which dispatches nested callbacks (for example
+    // onKeyDown from dispatchKeyEvent) back through the container to this delegate.
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        return requireContainer().superDispatchTouchEvent(event);
+    }
+    @Override public boolean onTouchEvent(MotionEvent event) {
+        return requireContainer().superOnTouchEvent(event);
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        return requireContainer().superDispatchKeyEvent(event);
+    }
+    @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+        return requireContainer().superOnKeyDown(keyCode, event);
+    }
+    @Override public boolean onKeyUp(int keyCode, KeyEvent event) {
+        return requireContainer().superOnKeyUp(keyCode, event);
+    }
+    @Override public boolean onKeyLongPress(int keyCode, KeyEvent event) {
+        return requireContainer().superOnKeyLongPress(keyCode, event);
+    }
+    @Override public void onAttachedToWindow() {
+        requireContainer().superOnAttachedToWindow();
+    }
+    @Override public void onDetachedFromWindow() {
+        requireContainer().superOnDetachedFromWindow();
+    }
+    @TargetApi(24)
+    @Override public void onMultiWindowModeChanged(boolean isInMultiWindowMode) {
+        requireContainer().superOnMultiWindowModeChanged(isInMultiWindowMode);
+    }
+    @TargetApi(26)
+    @Override public void onMultiWindowModeChanged(
+            boolean isInMultiWindowMode, Configuration newConfig) {
+        requireContainer().superOnMultiWindowModeChanged(isInMultiWindowMode, newConfig);
+    }
+    @TargetApi(24)
+    @Override public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode) {
+        requireContainer().superOnPictureInPictureModeChanged(isInPictureInPictureMode);
+    }
+    @TargetApi(26)
+    @Override public void onPictureInPictureModeChanged(
+            boolean isInPictureInPictureMode, Configuration newConfig) {
+        requireContainer().superOnPictureInPictureModeChanged(
+                isInPictureInPictureMode, newConfig);
+    }
+    @TargetApi(29)
+    @Override public void onTopResumedActivityChanged(boolean isTopResumedActivity) {
+        requireContainer().superOnTopResumedActivityChanged(isTopResumedActivity);
+    }
+
+    // Options and context menus. The container is the Window.Callback and the registered
+    // OnCreateContextMenuListener, so menu callbacks arrive through it.
+    @Override public boolean onCreateOptionsMenu(Menu menu) {
+        return requireContainer().superOnCreateOptionsMenu(menu);
+    }
+    @Override public boolean onPrepareOptionsMenu(Menu menu) {
+        return requireContainer().superOnPrepareOptionsMenu(menu);
+    }
+    @Override public boolean onOptionsItemSelected(MenuItem item) {
+        return requireContainer().superOnOptionsItemSelected(item);
+    }
+    @Override public void onOptionsMenuClosed(Menu menu) {
+        requireContainer().superOnOptionsMenuClosed(menu);
+    }
+    @Override public void onCreateContextMenu(
+            ContextMenu menu, View view, ContextMenu.ContextMenuInfo menuInfo) {
+        requireContainer().superOnCreateContextMenu(menu, view, menuInfo);
+    }
+    @Override public boolean onContextItemSelected(MenuItem item) {
+        return requireContainer().superOnContextItemSelected(item);
+    }
+    @Override public void onContextMenuClosed(Menu menu) {
+        requireContainer().superOnContextMenuClosed(menu);
     }
 
     final PluginContainerActivity requireContainer() {

@@ -3,6 +3,7 @@ package dev.x2c.plugin.compiler;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import org.objectweb.asm.ClassReader;
@@ -11,12 +12,17 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 
 /** Rewrites Activity inheritance plus final-API call sites that Java dispatch cannot override. */
 final class ActivityBytecodeRewriter {
     private static final String ACTIVITY = "android/app/Activity";
+    private static final String PLUGIN_ACTIVITY = "dev/x2c/plugin/runtime/PluginActivity";
+    private static final String SHARED_PLUGIN_ACTIVITY =
+            "dev/x2c/plugin/base/BasePluginActivity";
     private static final String ACTIVITY_API_BRIDGE =
             "dev/x2c/plugin/runtime/ActivityApiBridge";
+    private static final String ACTIVITY_DESCRIPTOR = "Landroid/app/Activity;";
     private static final String SERVICE = "android/app/Service";
     private static final String PLUGIN_SERVICE = "dev/x2c/plugin/runtime/PluginService";
     private static final String RECEIVER = "android/content/BroadcastReceiver";
@@ -31,6 +37,36 @@ final class ActivityBytecodeRewriter {
 
     private ActivityBytecodeRewriter() {}
 
+    /** Plugin-payload class shapes used to resolve which class implements an invoked method. */
+    static final class ClassShapes {
+        private final Map<String, String> superNames;
+        private final Map<String, Set<String>> instanceMethods;
+
+        ClassShapes(Map<String, String> superNames, Map<String, Set<String>> instanceMethods) {
+            this.superNames = superNames;
+            this.instanceMethods = instanceMethods;
+        }
+
+        /** True when a payload class from {@code owner} upwards declares {@code signature}. */
+        boolean declaredInPayload(String owner, String signature) {
+            String current = owner;
+            Set<String> visited = new HashSet<String>();
+            while (current != null && visited.add(current)) {
+                Set<String> methods = instanceMethods.get(current);
+                if (methods == null) return false;
+                if (methods.contains(signature)) return true;
+                current = superNames.get(current);
+            }
+            return false;
+        }
+
+        static ClassShapes empty() {
+            return new ClassShapes(
+                    Collections.<String, String>emptyMap(),
+                    Collections.<String, Set<String>>emptyMap());
+        }
+    }
+
     static byte[] rewrite(
             byte[] input,
             String replacementSuper,
@@ -38,19 +74,138 @@ final class ActivityBytecodeRewriter {
             Set<String> serviceHierarchy,
             Set<String> receiverHierarchy,
             Set<String> providerHierarchy) {
+        return rewrite(input, replacementSuper, activityHierarchy, serviceHierarchy,
+                receiverHierarchy, providerHierarchy, null, ClassShapes.empty());
+    }
+
+    static byte[] rewrite(
+            byte[] input,
+            String replacementSuper,
+            final Set<String> activityHierarchy,
+            Set<String> serviceHierarchy,
+            Set<String> receiverHierarchy,
+            Set<String> providerHierarchy,
+            final ActivityApiPolicy activityPolicy,
+            final ClassShapes shapes) {
         ClassReader reader = new ClassReader(input);
         ClassWriter writer = new ClassWriter(reader, 0);
         reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
             private String className;
             private String originalSuper;
+            private boolean interfaceClass;
+            private int classVersion;
+            /** Synthetic per-class Activity API helpers, keyed by kind + signature. */
+            private final Map<String, String> activityHelpers =
+                    new LinkedHashMap<String, String>();
 
             @Override public void visit(
                     int version, int access, String name, String signature,
                     String superName, String[] interfaces) {
                 className = name;
                 originalSuper = superName;
+                classVersion = version;
+                interfaceClass = (access & Opcodes.ACC_INTERFACE) != 0;
                 super.visit(version, access, name, signature,
                         replacementSuper == null ? superName : replacementSuper, interfaces);
+            }
+
+            @Override public void visitEnd() {
+                for (Map.Entry<String, String> helper : activityHelpers.entrySet()) {
+                    emitActivityHelper(helper.getKey(), helper.getValue());
+                }
+                super.visitEnd();
+            }
+
+            /**
+             * {@code static R helper(Activity receiver, args...)} that resolves the real receiver
+             * through ActivityApiBridge and invokes the Activity API on it.
+             */
+            private void emitActivityHelper(String key, String helperName) {
+                boolean redirect = key.startsWith("redirect:");
+                String signature = key.substring(key.indexOf(':') + 1);
+                int split = signature.indexOf('(');
+                String apiName = signature.substring(0, split);
+                String apiDescriptor = signature.substring(split);
+                int access = Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC
+                        | (interfaceClass ? Opcodes.ACC_PUBLIC : Opcodes.ACC_PRIVATE);
+                MethodVisitor method = super.visitMethod(
+                        access, helperName, prependActivityReceiver(apiDescriptor), null, null);
+                method.visitCode();
+                method.visitVarInsn(Opcodes.ALOAD, 0);
+                if (redirect) {
+                    method.visitMethodInsn(Opcodes.INVOKESTATIC, ACTIVITY_API_BRIDGE,
+                            "redirectTarget",
+                            "(" + ACTIVITY_DESCRIPTOR + ")" + ACTIVITY_DESCRIPTOR, false);
+                } else {
+                    method.visitLdcInsn(signature);
+                    method.visitMethodInsn(Opcodes.INVOKESTATIC, ACTIVITY_API_BRIDGE,
+                            "requireFrameworkActivity",
+                            "(" + ACTIVITY_DESCRIPTOR + "Ljava/lang/String;)"
+                                    + ACTIVITY_DESCRIPTOR, false);
+                }
+                int local = 1;
+                for (Type argument : Type.getArgumentTypes(apiDescriptor)) {
+                    method.visitVarInsn(argument.getOpcode(Opcodes.ILOAD), local);
+                    local += argument.getSize();
+                }
+                method.visitMethodInsn(
+                        Opcodes.INVOKEVIRTUAL, ACTIVITY, apiName, apiDescriptor, false);
+                Type returnType = Type.getReturnType(apiDescriptor);
+                method.visitInsn(returnType.getOpcode(Opcodes.IRETURN));
+                method.visitMaxs(Math.max(Math.max(local, returnType.getSize()), 2), local);
+                method.visitEnd();
+            }
+
+            /** Rewrites one Activity API call into a guarded or redirected static helper. */
+            private Call activityHelperCall(
+                    boolean redirect, String name, String descriptor) {
+                if (interfaceClass && classVersion < Opcodes.V1_8) {
+                    throw new IllegalStateException("Activity API call in pre-Java-8 interface "
+                            + className.replace('/', '.') + " cannot be rewritten: "
+                            + name + descriptor);
+                }
+                String key = (redirect ? "redirect:" : "guard:") + name + descriptor;
+                String helper = activityHelpers.get(key);
+                if (helper == null) {
+                    helper = "x2c$activity$" + (redirect ? "redirect$" : "guard$")
+                            + activityHelpers.size();
+                    activityHelpers.put(key, helper);
+                }
+                return new Call(Opcodes.INVOKESTATIC, className, helper,
+                        prependActivityReceiver(descriptor), interfaceClass);
+            }
+
+            /**
+             * Enforces the Activity API proxy table. Returns null when the call needs no change.
+             * Plugin-typed receivers fail the build for unsupported APIs; framework-typed
+             * {@code Activity} receivers in helpers get a runtime guard because the receiver may
+             * legitimately be a host Activity or {@code getContainerActivity()}.
+             */
+            private Call checkActivityApi(
+                    int opcode, String owner, String name, String descriptor) {
+                if (activityPolicy == null || "<init>".equals(name)
+                        || (opcode != Opcodes.INVOKEVIRTUAL && opcode != Opcodes.INVOKESPECIAL)) {
+                    return null;
+                }
+                boolean pluginReceiver = activityHierarchy.contains(owner)
+                        || PLUGIN_ACTIVITY.equals(owner)
+                        || SHARED_PLUGIN_ACTIVITY.equals(owner)
+                        || (ACTIVITY.equals(owner) && opcode == Opcodes.INVOKESPECIAL);
+                boolean frameworkReceiver = ACTIVITY.equals(owner)
+                        && opcode == Opcodes.INVOKEVIRTUAL;
+                if (!pluginReceiver && !frameworkReceiver) return null;
+                String signature = name + descriptor;
+                if (pluginReceiver && shapes.declaredInPayload(owner, signature)) return null;
+                ActivityApiPolicy.ActivityMethod method = activityPolicy.activityMethod(signature);
+                if (method == null || activityPolicy.isOverriddenByRuntime(signature)) return null;
+                if (activityPolicy.kind(signature) == ActivityApiPolicy.Kind.REDIRECT) {
+                    return activityHelperCall(true, name, descriptor);
+                }
+                if (pluginReceiver || !method.isPublic) {
+                    throw new IllegalStateException(activityPolicy.unsupportedMessage(
+                            signature, className.replace('/', '.')));
+                }
+                return activityHelperCall(false, name, descriptor);
             }
 
             @Override public MethodVisitor visitMethod(
@@ -112,7 +267,9 @@ final class ActivityBytecodeRewriter {
                             boolean isInterface) {
                         String bridge = FINAL_API_BRIDGES.get(name + descriptor);
                         boolean possiblePluginActivityReceiver = ACTIVITY.equals(owner)
-                                || activityHierarchy.contains(owner);
+                                || activityHierarchy.contains(owner)
+                                || PLUGIN_ACTIVITY.equals(owner)
+                                || SHARED_PLUGIN_ACTIVITY.equals(owner);
                         if (bridge != null && possiblePluginActivityReceiver) {
                             return new Call(
                                     Opcodes.INVOKESTATIC,
@@ -128,6 +285,8 @@ final class ActivityBytecodeRewriter {
                                             + name + descriptor
                                             + ". Use getContainerActivity() explicitly or a supported bridge.");
                         }
+                        Call activityCall = checkActivityApi(opcode, owner, name, descriptor);
+                        if (activityCall != null) return activityCall;
                         String serviceBridge = SERVICE_API_BRIDGES.get(name + descriptor);
                         boolean currentService = serviceHierarchy.contains(className);
                         boolean knownPluginService = serviceHierarchy.contains(owner)

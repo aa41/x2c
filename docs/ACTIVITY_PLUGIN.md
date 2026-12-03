@@ -112,7 +112,7 @@ Android/Java 平台包强制 parent-first，避免 singleton 与类型身份分�
 
 插件宿主在真实 `Application.onCreate` 或加固 SDK 确认环境就绪后调用
 `X2C.init(application, PluginHostConfig)`；它同时初始化基础 runtime 并一次性解析宿主拥有的
-Activity 主题表。组件 runtime ABI 5 的 Application、主题、Window Profile 与代码身份契约见
+Activity 主题表。组件 runtime ABI 6 的 Application、主题、Window Profile 与代码身份契约见
 [HOST_APPLICATION_CONTRACT](HOST_APPLICATION_CONTRACT.md)。插件安装器、generated `X2cModule`、Activity 和资源访问只验证宿主已经
 初始化，不再重复绑定 Context/ClassLoader。每个插件 module 的 Provider/Layout registry 在首次 load 时
 初始化一次，并缓存业务 anchor class 到 module 的映射；后续 `X2C.resources(Activity.class)` 不再执行
@@ -160,16 +160,59 @@ Intent 与状态的 ClassLoader：插件 Intent extras、`onActivityResult` 的 
 
 ## 当前 Activity API
 
-已转发生命周期/回调：`onCreate/start/restart/postCreate/resume/postResume/pause/stop/destroy`、
-`onNewIntent`、save/restore state、activity result、permission result、configuration/memory、content changed、
-window focus、user interaction/leave hint。
+插件 delegate 继承 framework `Activity`，但从不被系统 attach。任何既没有被 `PluginActivity` 覆盖、也没有被
+转换器重定向的 Activity 方法都会在空的 framework 状态上执行，结果是空指针或错误返回值。因此 Activity
+API 由一张代理表统一管理（`x2c-gradle-plugin/activity-compiler/src/main/resources/dev/x2c/plugin/compiler/plugin-activity-api.txt`），
+表外 API 一律在构建期失败：
 
-已代理的主要能力：
+| 类型 | 含义 | 插件能否重写 |
+|---|---|---|
+| `callback` | 容器把系统回调转发给 delegate；delegate 的根实现回到容器执行 framework 逻辑 | 可以，需要像普通 Activity 一样调用 `super` |
+| `delegate` | `PluginActivity` 覆盖实现，作用在宿主容器上 | 可以；系统不会在 delegate 上调用它 |
+| `redirect` | 转换器把调用点改写为在宿主容器上执行（每个类生成私有合成静态 helper） | 不可以 |
+| `deny` | 语义上无法成立，构建期失败并给出替代方案 | 不可以 |
 
-- Window、theme/resources、LayoutInflater、set/add content、find/require View、current focus；
-- Intent/component、title、Application、task/orientation、finish/recreate/back、finish-on-touch-outside；
-- plugin 内/外 `startActivity` 和 `startActivityForResult`；
-- result、permission、UI thread、volume/media controller、window feature/progress/feature drawable final API。
+已转发回调（callback）：
+
+- 生命周期与状态：`onCreate/start/restart/postCreate/resume/postResume/pause/stop/destroy`、`onNewIntent`、
+  save/restore state、activity result、permission result、configuration/memory、content changed、window focus、
+  user interaction/leave hint、`onBackPressed`、`finish()`（系统返回键触发的 finish 也会经过插件的 `finish()` 重写）；
+- 输入与窗口：`dispatchTouchEvent`、`onTouchEvent`、`dispatchKeyEvent`、`onKeyDown/onKeyUp/onKeyLongPress`、
+  `onAttachedToWindow/onDetachedFromWindow`；
+- 多窗口/画中画/顶层：`onMultiWindowModeChanged`、`onPictureInPictureModeChanged`（两种重载）、
+  `onTopResumedActivityChanged`；
+- 菜单：`onCreateOptionsMenu/onPrepareOptionsMenu/onOptionsItemSelected/onOptionsMenuClosed`、
+  `onCreateContextMenu/onContextItemSelected/onContextMenuClosed`。
+
+容器执行（redirect）：`getOnBackInvokedDispatcher`（预测性返回）、`shouldShowRequestPermissionRationale`、
+`hasWindowFocus`、`isInMultiWindowMode/isInPictureInPictureMode`、`isChangingConfigurations/getChangingConfigurations`、
+`getCallingPackage/getReferrer`、`startIntentSender(ForResult)`（结果回到插件 `onActivityResult`）、
+`createPendingResult`、`setShowWhenLocked/setTurnScreenOn/setInheritShowWhenLocked`、`setTaskDescription`、
+`reportFullyDrawn`、`setVisible`、`getActionBar/setActionBar`、options/context menu 打开/关闭/失效与注册、
+`overrideActivityTransition/clearOverrideActivityTransition/overridePendingTransition(III)`、postponed/shared-element
+转场、画中画进入与参数、`startActionMode`、`takeKeyEvents`、immersive、lock task、截屏回调和
+`setRecentsScreenshotEnabled`、`requestDragAndDropPermissions`。
+
+明确拒绝（deny）：`register/unregisterActivityLifecycleCallbacks`（改用 `X2C.registerActivityLifecycleCallbacks`）、
+`getCallingActivity`（系统只知道容器类名）、`getParentActivityIntent/navigateUpTo/shouldUpRecreateTask/onNavigateUp`
+（插件没有 Manifest parent）、`startActivityIfNeeded/startNextMatchingActivity`（绕过插件路由）、
+`getFragmentManager/getLoaderManager`、`getLastNonConfigurationInstance/onRetainNonConfigurationInstance`。
+
+判定规则：
+
+- 静态类型是插件 Activity（含插件内 BaseActivity、`PluginActivity`、`BasePluginActivity`）或 `super` 调用：表外
+  API 构建失败；
+- 插件 Activity 重写了不在 `callback`/`delegate` 中的 Activity 方法：构建失败，因为该重写永远不会被调用；
+- helper 中静态类型为 `android.app.Activity` 的调用无法在编译期区分插件与宿主 Activity：`redirect` 项照常
+  改写，其他表外 API 改为运行期检查，接收者是插件 delegate 时抛出 `UnsupportedOperationException`，
+  宿主 Activity 和 `getContainerActivity()` 不受影响；
+- 确实需要在宿主容器上执行的表外 API，显式写 `getContainerActivity().xxx(...)`。
+
+Activity API 全集来自 compileSdk 36 快照，并与构建时 compileSdk 的 `android.jar` 合并，所以业务使用更高
+compileSdk 时新增的 Activity 方法也会受检。`:x2c-plugin-runtime:activityApiPolicyTest`（包含在 `check` 与
+`scripts/verify.sh` 中）校验代理表与 `PluginActivity`/`PluginContainerActivity`/android.jar 一致；升级 runtime
+的 compileSdk 后它会列出新增/删除的 API，审阅代理表后用 `-Px2c.updateActivityApi=true` 重新生成快照。
+
 - 显式生命周期观察入口：`X2C.registerActivityLifecycleCallbacks(...)` / `unregisterActivityLifecycleCallbacks(...)`，普通 Activity 保持原对象，插件回调接收稳定业务 delegate；支持全局或定义加载器范围，API 29+ 包括 pre/post 回调。直接注册宿主 Application 的回调仍保持容器身份，具体边界见 [Application 契约](HOST_APPLICATION_CONTRACT.md#统一-activity-生命周期注册入口)。
 
 fixture 组件矩阵实际覆盖：宿主→插件、同插件普通显式 `Intent`、插件→插件 Result、跨两个
@@ -181,8 +224,8 @@ Java 不能 override 的 final Activity API 由 transformer 改写到 receiver-a
 仅把 `PluginActivity` 接收者切换到真实容器，外部真实 Activity 保持原调用；helper class 中以
 `Activity` 声明的接收者也因此安全。`setFinishOnTouchOutside` 本身不是 final，由 `PluginActivity` 正常 override。
 已知无法保持语义的 deprecated managed-dialog/keyboard/splash 等 final
-API 会构建失败。当前没有转发 options/context menu、FragmentManager/LoaderManager、PiP、voice interaction、
-Activity embedding 和任意 Window callback；这些能力在加入专门协议和测试之前不属于支持范围。
+API 会构建失败。FragmentManager/LoaderManager、voice interaction、Activity embedding 以及代理表之外的
+Window callback 不属于支持范围，使用时构建失败。
 
 当前实现是轻量、受限的 Activity ABI，不等价于完整 Shadow。Shadow 的稳定性来自把插件字节码中的
 `Activity` 类型整体替换为不继承 framework Activity 的代理类型，并按目标 Android SDK 自动生成容器、

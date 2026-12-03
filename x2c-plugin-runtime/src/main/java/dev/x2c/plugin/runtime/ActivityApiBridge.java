@@ -22,6 +22,30 @@ public final class ActivityApiBridge {
                 : activity;
     }
 
+    /**
+     * Receiver for Activity APIs that the transformer redirects to the host container: the
+     * container for a plugin Activity, otherwise the Activity itself.
+     */
+    public static Activity redirectTarget(Activity receiver) {
+        return target(receiver);
+    }
+
+    /**
+     * Guard for unsupported Activity APIs called through a framework-typed {@code Activity}
+     * reference. Host Activities and {@code getContainerActivity()} pass through unchanged; a plugin
+     * delegate fails fast instead of running the API against unattached framework state.
+     */
+    public static Activity requireFrameworkActivity(Activity receiver, String api) {
+        Activity activity = Objects.requireNonNull(receiver, "activity");
+        if (activity instanceof PluginActivity) {
+            throw new UnsupportedOperationException("Activity API " + api
+                    + " is not supported on plugin Activity " + activity.getClass().getName()
+                    + ". Call getContainerActivity() explicitly if running it on the host "
+                    + "container is correct.");
+        }
+        return activity;
+    }
+
     public static Application getApplication(Activity receiver) {
         return target(receiver).getApplication();
     }

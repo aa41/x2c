@@ -46,6 +46,14 @@ public abstract class TransformPluginActivitiesTask extends DefaultTask {
     @PathSensitive(PathSensitivity.NONE)
     public abstract ConfigurableFileCollection getCompileOnlyArtifacts();
 
+    /**
+     * compileSdk boot classpath. Its android.app.Activity API surface is checked against the plugin
+     * Activity proxy table so new SDK methods cannot bypass it.
+     */
+    @InputFiles
+    @PathSensitive(PathSensitivity.NONE)
+    public abstract ConfigurableFileCollection getPlatformArtifacts();
+
     /** Android/Java resources, assets and native payloads are forbidden in phase one. */
     @InputFiles
     @PathSensitive(PathSensitivity.NONE)
@@ -75,6 +83,7 @@ public abstract class TransformPluginActivitiesTask extends DefaultTask {
                 getInputJar().get().getAsFile(),
                 getDependencyArtifacts().getFiles(),
                 getCompileOnlyArtifacts().getFiles(),
+                getPlatformArtifacts().getFiles(),
                 getOutputJar().get().getAsFile(),
                 getPluginId().get());
         File report = getReportFile().get().getAsFile();

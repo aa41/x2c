@@ -678,6 +678,7 @@ DEX JAR
 - `R/R$*`、TypedArray/styleable、动态资源 API 泄漏；
 - 不安全 Manifest、资源 AAR、assets/JNI/Java resources；
 - AndroidX/AppCompat/Material 或不能闭合的组件继承链；
+- 插件 Activity 调用 Activity API 代理表之外的方法，或重写容器不转发的回调；
 - 重复 class、伪造/打包宿主 runtime；
 - 组件非 public/abstract/无 public 无参构造；
 - 超出容器 slot 上限或 Provider authority 冲突。

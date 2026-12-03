@@ -1,0 +1,181 @@
+# Plugin Activity API proxy table (runtime ABI 6).
+#
+# Any android.app.Activity instance method that plugin bytecode calls on a plugin Activity, or that
+# a plugin Activity overrides, must be listed here; everything else fails the build.
+#
+#   callback  PluginActivity overrides it and PluginContainerActivity forwards the framework call to
+#             the delegate. Plugins may override it and must call super like a normal Activity.
+#   delegate  PluginActivity overrides it to operate on the host container. Plugins may override it;
+#             the framework never calls it on the delegate.
+#   redirect  Call sites are rewritten to run on the host container Activity. Plugins must not
+#             override it.
+#   deny      Rejected with a specific explanation (everything unlisted is rejected generically).
+#
+# :x2c-plugin-runtime:activityApiPolicyTest verifies this table against PluginActivity,
+# PluginContainerActivity and the compileSdk android.jar.
+
+# Lifecycle and state.
+callback onCreate(Landroid/os/Bundle;)V
+callback onStart()V
+callback onRestart()V
+callback onPostCreate(Landroid/os/Bundle;)V
+callback onResume()V
+callback onPostResume()V
+callback onPause()V
+callback onStop()V
+callback onDestroy()V
+callback onNewIntent(Landroid/content/Intent;)V
+callback onSaveInstanceState(Landroid/os/Bundle;)V
+callback onRestoreInstanceState(Landroid/os/Bundle;)V
+callback onActivityResult(IILandroid/content/Intent;)V
+callback onRequestPermissionsResult(I[Ljava/lang/String;[I)V
+callback onConfigurationChanged(Landroid/content/res/Configuration;)V
+callback onLowMemory()V
+callback onTrimMemory(I)V
+callback onContentChanged()V
+callback onWindowFocusChanged(Z)V
+callback onUserInteraction()V
+callback onUserLeaveHint()V
+callback onBackPressed()V
+callback finish()V
+
+# Input and window attachment.
+callback dispatchTouchEvent(Landroid/view/MotionEvent;)Z
+callback onTouchEvent(Landroid/view/MotionEvent;)Z
+callback dispatchKeyEvent(Landroid/view/KeyEvent;)Z
+callback onKeyDown(ILandroid/view/KeyEvent;)Z
+callback onKeyUp(ILandroid/view/KeyEvent;)Z
+callback onKeyLongPress(ILandroid/view/KeyEvent;)Z
+callback onAttachedToWindow()V
+callback onDetachedFromWindow()V
+
+# Multi-window, picture-in-picture and top-resumed state.
+callback onMultiWindowModeChanged(Z)V
+callback onMultiWindowModeChanged(ZLandroid/content/res/Configuration;)V
+callback onPictureInPictureModeChanged(Z)V
+callback onPictureInPictureModeChanged(ZLandroid/content/res/Configuration;)V
+callback onTopResumedActivityChanged(Z)V
+
+# Options and context menus.
+callback onCreateOptionsMenu(Landroid/view/Menu;)Z
+callback onPrepareOptionsMenu(Landroid/view/Menu;)Z
+callback onOptionsItemSelected(Landroid/view/MenuItem;)Z
+callback onOptionsMenuClosed(Landroid/view/Menu;)V
+callback onCreateContextMenu(Landroid/view/ContextMenu;Landroid/view/View;Landroid/view/ContextMenu$ContextMenuInfo;)V
+callback onContextItemSelected(Landroid/view/MenuItem;)Z
+callback onContextMenuClosed(Landroid/view/Menu;)V
+
+# Context, window and content.
+delegate attachBaseContext(Landroid/content/Context;)V
+delegate getSystemService(Ljava/lang/String;)Ljava/lang/Object;
+delegate getWindowManager()Landroid/view/WindowManager;
+delegate getWindow()Landroid/view/Window;
+delegate getLayoutInflater()Landroid/view/LayoutInflater;
+delegate getMenuInflater()Landroid/view/MenuInflater;
+delegate setTheme(I)V
+delegate setContentView(I)V
+delegate setContentView(Landroid/view/View;)V
+delegate setContentView(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V
+delegate addContentView(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V
+delegate findViewById(I)Landroid/view/View;
+delegate getCurrentFocus()Landroid/view/View;
+delegate getPreferences(I)Landroid/content/SharedPreferences;
+delegate setTitle(Ljava/lang/CharSequence;)V
+delegate setTitle(I)V
+delegate setTitleColor(I)V
+delegate setFinishOnTouchOutside(Z)V
+
+# Identity, navigation and task.
+delegate getIntent()Landroid/content/Intent;
+delegate setIntent(Landroid/content/Intent;)V
+delegate getComponentName()Landroid/content/ComponentName;
+delegate getLocalClassName()Ljava/lang/String;
+delegate finishAffinity()V
+delegate finishAfterTransition()V
+delegate finishAndRemoveTask()V
+delegate isFinishing()Z
+delegate isDestroyed()Z
+delegate startActivity(Landroid/content/Intent;)V
+delegate startActivity(Landroid/content/Intent;Landroid/os/Bundle;)V
+delegate startActivityForResult(Landroid/content/Intent;I)V
+delegate startActivityForResult(Landroid/content/Intent;ILandroid/os/Bundle;)V
+delegate startActivities([Landroid/content/Intent;)V
+delegate startActivities([Landroid/content/Intent;Landroid/os/Bundle;)V
+delegate recreate()V
+delegate isTaskRoot()Z
+delegate getTaskId()I
+delegate moveTaskToBack(Z)Z
+delegate setRequestedOrientation(I)V
+delegate getRequestedOrientation()I
+delegate overridePendingTransition(II)V
+
+# Container-executed APIs.
+redirect getOnBackInvokedDispatcher()Landroid/window/OnBackInvokedDispatcher;
+redirect shouldShowRequestPermissionRationale(Ljava/lang/String;)Z
+redirect hasWindowFocus()Z
+redirect isInMultiWindowMode()Z
+redirect isInPictureInPictureMode()Z
+redirect isChangingConfigurations()Z
+redirect getChangingConfigurations()I
+redirect getCallingPackage()Ljava/lang/String;
+redirect getReferrer()Landroid/net/Uri;
+redirect startIntentSender(Landroid/content/IntentSender;Landroid/content/Intent;III)V
+redirect startIntentSender(Landroid/content/IntentSender;Landroid/content/Intent;IIILandroid/os/Bundle;)V
+redirect startIntentSenderForResult(Landroid/content/IntentSender;ILandroid/content/Intent;III)V
+redirect startIntentSenderForResult(Landroid/content/IntentSender;ILandroid/content/Intent;IIILandroid/os/Bundle;)V
+redirect createPendingResult(ILandroid/content/Intent;I)Landroid/app/PendingIntent;
+redirect setShowWhenLocked(Z)V
+redirect setTurnScreenOn(Z)V
+redirect setInheritShowWhenLocked(Z)V
+redirect setTaskDescription(Landroid/app/ActivityManager$TaskDescription;)V
+redirect reportFullyDrawn()V
+redirect setVisible(Z)V
+redirect getActionBar()Landroid/app/ActionBar;
+redirect setActionBar(Landroid/widget/Toolbar;)V
+redirect invalidateOptionsMenu()V
+redirect openOptionsMenu()V
+redirect closeOptionsMenu()V
+redirect registerForContextMenu(Landroid/view/View;)V
+redirect unregisterForContextMenu(Landroid/view/View;)V
+redirect openContextMenu(Landroid/view/View;)V
+redirect closeContextMenu()V
+redirect overridePendingTransition(III)V
+redirect overrideActivityTransition(III)V
+redirect overrideActivityTransition(IIII)V
+redirect clearOverrideActivityTransition(I)V
+redirect postponeEnterTransition()V
+redirect startPostponedEnterTransition()V
+redirect setEnterSharedElementCallback(Landroid/app/SharedElementCallback;)V
+redirect setExitSharedElementCallback(Landroid/app/SharedElementCallback;)V
+redirect enterPictureInPictureMode()V
+redirect enterPictureInPictureMode(Landroid/app/PictureInPictureParams;)Z
+redirect setPictureInPictureParams(Landroid/app/PictureInPictureParams;)V
+redirect getMaxNumPictureInPictureActions()I
+redirect startActionMode(Landroid/view/ActionMode$Callback;)Landroid/view/ActionMode;
+redirect startActionMode(Landroid/view/ActionMode$Callback;I)Landroid/view/ActionMode;
+redirect takeKeyEvents(Z)V
+redirect setImmersive(Z)V
+redirect isImmersive()Z
+redirect startLockTask()V
+redirect stopLockTask()V
+redirect setRecentsScreenshotEnabled(Z)V
+redirect registerScreenCaptureCallback(Ljava/util/concurrent/Executor;Landroid/app/Activity$ScreenCaptureCallback;)V
+redirect unregisterScreenCaptureCallback(Landroid/app/Activity$ScreenCaptureCallback;)V
+redirect requestDragAndDropPermissions(Landroid/view/DragEvent;)Landroid/view/DragAndDropPermissions;
+
+# Explicitly unsupported, with guidance.
+deny registerActivityLifecycleCallbacks(Landroid/app/Application$ActivityLifecycleCallbacks;)V Use X2C.registerActivityLifecycleCallbacks(...) so callbacks receive the plugin Activity.
+deny unregisterActivityLifecycleCallbacks(Landroid/app/Application$ActivityLifecycleCallbacks;)V Use X2C.unregisterActivityLifecycleCallbacks(...).
+deny getCallingActivity()Landroid/content/ComponentName; The framework only knows the host container class; pass caller identity in Intent extras.
+deny getParentActivityIntent()Landroid/content/Intent; Plugin Activities have no manifest parentActivityName; start the parent explicitly.
+deny navigateUpTo(Landroid/content/Intent;)Z Plugin Activities have no manifest parentActivityName; start the parent explicitly.
+deny shouldUpRecreateTask(Landroid/content/Intent;)Z Plugin Activities have no manifest parentActivityName; start the parent explicitly.
+deny onNavigateUp()Z Plugin Activities have no manifest parentActivityName; handle up navigation explicitly.
+deny startActivityIfNeeded(Landroid/content/Intent;I)Z It bypasses plugin Activity routing; use startActivity/startActivityForResult.
+deny startActivityIfNeeded(Landroid/content/Intent;ILandroid/os/Bundle;)Z It bypasses plugin Activity routing; use startActivity/startActivityForResult.
+deny startNextMatchingActivity(Landroid/content/Intent;)Z It bypasses plugin Activity routing; use startActivity.
+deny startNextMatchingActivity(Landroid/content/Intent;Landroid/os/Bundle;)Z It bypasses plugin Activity routing; use startActivity.
+deny getFragmentManager()Landroid/app/FragmentManager; Framework Fragments are not supported in plugin Activities.
+deny getLoaderManager()Landroid/app/LoaderManager; Framework Loaders are not supported in plugin Activities.
+deny getLastNonConfigurationInstance()Ljava/lang/Object; A recreated container creates a new plugin delegate; persist state in onSaveInstanceState.
+deny onRetainNonConfigurationInstance()Ljava/lang/Object; A recreated container creates a new plugin delegate; persist state in onSaveInstanceState.
