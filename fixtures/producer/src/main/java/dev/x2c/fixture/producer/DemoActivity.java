@@ -19,10 +19,12 @@ public final class DemoActivity extends BusinessBaseActivity {
   private final List<ImageView> images = new ArrayList<>();
   private int generation;
   private boolean detail;
+  private InternalBack internalBack;
 
   @Override
   protected void onCreate(Bundle state) {
     super.onCreate(state);
+    internalBack = new InternalBack(this, this::home);
     res = X2C.resources(this, DemoActivity.class);
     X2C.setContentView(this, "content");
     body = res.requireView(getWindow().getDecorView(), "lab_body", LinearLayout.class);
@@ -45,7 +47,7 @@ public final class DemoActivity extends BusinessBaseActivity {
   }
 
   private void home() {
-    detail = false;
+    setDetail(false);
     reset("从 XML 到运行结果");
     label("每项包含真实 XML 示例、交互及断言；失败会显示原因，不计为通过。", 14);
     button("01 · 53 种 View / ViewGroup", this::framework);
@@ -60,7 +62,7 @@ public final class DemoActivity extends BusinessBaseActivity {
     button(
         "06 · Application / ClassLoader / ID 隔离",
         () -> {
-          detail = true;
+          setDetail(true);
           reset("运行环境与身份");
           check(
               "真实宿主 Application",
@@ -96,13 +98,13 @@ public final class DemoActivity extends BusinessBaseActivity {
   }
 
   private void framework() {
-    detail = true;
+    setDetail(true);
     reset("53 项 framework 矩阵");
     label("每个条目独立加载；20 个可组合容器含真实 XML 子树和 LayoutParams，系统内部容器按公开交互配置。", 14);
     button(
         "通用属性 / 状态 / 可访问性",
         () -> {
-          detail = true;
+          setDetail(true);
           reset("通用属性矩阵");
           View root = res.getView(this, "common_properties");
           body.addView(root);
@@ -125,7 +127,7 @@ public final class DemoActivity extends BusinessBaseActivity {
   }
 
   private void preview(String tag) {
-    detail = true;
+    setDetail(true);
     reset(tag + " · XML 示例");
     label("验证类型、synthetic ID、通用属性和父 LayoutParams；容器还验证 XML 子树及专属布局规则。", 14);
     try {
@@ -358,7 +360,7 @@ public final class DemoActivity extends BusinessBaseActivity {
 
   private void runCase(int index, StringBuilder report) {
     if (index == 0) {
-      detail = true;
+      setDetail(true);
       reset("批量执行 · 实际结果");
     }
     int token = generation;
@@ -499,7 +501,7 @@ public final class DemoActivity extends BusinessBaseActivity {
   }
 
   private void layouts() {
-    detail = true;
+    setDetail(true);
     reset("布局关系 / 自定义构造与 setter");
     label(
         "覆盖 weight、gravity、Relative/Grid/Table/滚动关系，并单独验证 4 类自定义构造、8 种 setter、自定义 LayoutParams 与"
@@ -590,7 +592,7 @@ public final class DemoActivity extends BusinessBaseActivity {
   }
 
   private void resources() {
-    detail = true;
+    setDetail(true);
     reset("Values 与 Drawable");
     check(
         "string / text / 格式化",
@@ -666,7 +668,7 @@ public final class DemoActivity extends BusinessBaseActivity {
   }
 
   private void pictures() {
-    detail = true;
+    setDetail(true);
     reset("图片来源与异步状态");
     label("宿主图片直接读取 Android drawable；插件本地 JPG 已转换成 CDN 元数据。离线失败会如实显示，可重试或取消。", 14);
     button("重新加载", this::pictures);
@@ -760,6 +762,12 @@ public final class DemoActivity extends BusinessBaseActivity {
         destroyWebViews(((ViewGroup) v).getChildAt(i));
   }
 
+  private void setDetail(boolean value) {
+    detail = value;
+    internalBack.setEnabled(value);
+  }
+
+  /** Back before Android 16 predictive back; InternalBack covers Android 13+ callbacks. */
   @Override
   public void onBackPressed() {
     if (detail) home();

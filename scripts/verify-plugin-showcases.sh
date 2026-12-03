@@ -11,8 +11,16 @@ bash "$task_root/scripts/verify-demo-suite.sh"
 "$task_adb" shell input keyevent KEYCODE_WAKEUP
 "$task_adb" shell wm dismiss-keyguard
 "$task_adb" shell am start -W -n "$task_package/.MainActivity" >/dev/null
-task_size=$("$task_adb" shell wm size | sed -nE 's/.*size: ([0-9]+)x([0-9]+).*/\1 \2/p' | tail -1)
-read -r task_width task_height <<<"$task_size"
+# Current (rotated) display size. Physical `wm size` is portrait-only and puts swipes off-screen when
+# auto-rotate shows an Activity in landscape, so re-read it for every gesture.
+current_size() {
+    local task_size
+    task_size=$("$task_adb" shell dumpsys window displays | sed -nE 's/.* cur=([0-9]+)x([0-9]+) .*/\1 \2/p' | head -1)
+    if [[ -z "$task_size" ]]; then
+        task_size=$("$task_adb" shell wm size | sed -nE 's/.*size: ([0-9]+)x([0-9]+).*/\1 \2/p' | tail -1)
+    fi
+    read -r task_width task_height <<<"$task_size"
+}
 ensure_demo_foreground() {
     local task_resumed
     task_resumed=$("$task_adb" shell dumpsys activity activities | rg 'mResumedActivity|topResumedActivity|ResumedActivity:' || true)
@@ -28,7 +36,7 @@ nodes() {
     "$task_adb" shell uiautomator dump /sdcard/x2c-suite.xml >/dev/null
     "$task_adb" exec-out cat /sdcard/x2c-suite.xml | sed 's/></>\n</g'
 }
-swipe() { ensure_demo_foreground; "$task_adb" shell input swipe "$((task_width/2))" "$((task_height*8/10))" "$((task_width/2))" "$((task_height*3/10))" 600; }
+swipe() { ensure_demo_foreground; current_size; "$task_adb" shell input swipe "$((task_width/2))" "$((task_height*8/10))" "$((task_width/2))" "$((task_height*3/10))" 600; }
 tap() {
     local task_node task_bounds task_try
     for task_try in {0..16}; do
@@ -124,6 +132,12 @@ tap "03 · Values / Drawable / 宿主资源"
 expect "PASS · 宿主 values 回退"
 back
 tap "05 · Activity / Service / Receiver / Provider"
+# Activity API proxy table: forwarded onAttachedToWindow, container-redirected window APIs, and
+# system back finishing through the plugin finish() override.
+tap "standard"
+expect "proxy: attached=true"
+back
+expect "finish={STANDARD=1}"
 tap "START"
 expect "onStartCommand"
 tap "BIND"

@@ -18,6 +18,7 @@ public final class VideoDetailActivity extends BasePluginActivity {
   private VideoRepository.Video video;
   private int position;
   private boolean full;
+  private final InternalBack internalBack = new InternalBack(this, this::exitFullscreen);
 
   @Override
   protected void onCreate(Bundle state) {
@@ -67,10 +68,8 @@ public final class VideoDetailActivity extends BasePluginActivity {
     button(
         "全屏 / 退出全屏",
         () -> {
-          full = !full;
-          ((View) body.getParent()).setVisibility(full ? View.GONE : View.VISIBLE);
-          stage.getLayoutParams().height = full ? -1 : dp(230);
-          stage.requestLayout();
+          if (full) exitFullscreen();
+          else enterFullscreen();
         });
     label("UP  " + video.author, 18);
     toggle("关注 UP 主", "follow" + video.author);
@@ -175,14 +174,27 @@ public final class VideoDetailActivity extends BasePluginActivity {
     super.onSaveInstanceState(state);
   }
 
+  private void enterFullscreen() {
+    full = true;
+    ((View) body.getParent()).setVisibility(View.GONE);
+    stage.getLayoutParams().height = -1;
+    stage.requestLayout();
+    internalBack.setEnabled(true);
+  }
+
+  private void exitFullscreen() {
+    full = false;
+    ((View) body.getParent()).setVisibility(View.VISIBLE);
+    stage.getLayoutParams().height = dp(230);
+    stage.requestLayout();
+    internalBack.setEnabled(false);
+  }
+
+  /** Back before Android 16 predictive back; InternalBack covers Android 13+ callbacks. */
   @Override
   public void onBackPressed() {
-    if (full) {
-      full = false;
-      ((View) body.getParent()).setVisibility(View.VISIBLE);
-      stage.getLayoutParams().height = dp(230);
-      stage.requestLayout();
-    } else super.onBackPressed();
+    if (full) exitFullscreen();
+    else super.onBackPressed();
   }
 
   @Override
