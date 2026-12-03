@@ -25,6 +25,7 @@ for task_keep_rule in \
     exit 1
   fi
 done
+python3 "$task_root/scripts/junit-summary.py" "$task_root"
 bash "$task_root/scripts/verify-demo-suite.sh"
 task_sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}
 "$JAVA_HOME/bin/java" --class-path "$task_root/x2c-runtime/build/libs/x2c-runtime-$task_version.jar:$task_sdk/platforms/android-36/android.jar" "$task_root/scripts/RuntimeRegistrySmoke.java"

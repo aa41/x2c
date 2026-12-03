@@ -14,6 +14,9 @@ import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
+import org.junit.AfterClass;
+import org.junit.BeforeClass;
+import org.junit.Test;
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
@@ -24,75 +27,125 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 
 public final class ActivityJarTransformerSelfTest {
-    public static void main(String[] args) throws Exception {
+    private static Path root;
+    private static ActivityTransformResult result;
+    private static byte[] firstOutput;
+    private static byte[] secondOutput;
+    private static Map<String, byte[]> classes;
+
+    /** Transforms one representative input twice; most tests inspect that shared output. */
+    @BeforeClass public static void transformSampleInput() throws Exception {
+        root = Files.createTempDirectory("x2c-activity-transform-");
+        Path input = root.resolve("input.jar");
+        Path first = root.resolve("first.jar");
+        Path second = root.resolve("second.jar");
+        writeInput(input);
+        result = new ActivityJarTransformer().transform(input.toFile(), first.toFile(), "sample.plugin");
+        new ActivityJarTransformer().transform(input.toFile(), second.toFile(), "sample.plugin");
+        firstOutput = Files.readAllBytes(first);
+        secondOutput = Files.readAllBytes(second);
+        classes = readJar(first.toFile());
+    }
+
+    @AfterClass public static void deleteRoot() throws Exception {
+        try (java.util.stream.Stream<Path> paths = Files.walk(root)) {
+            paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                try { Files.delete(path); } catch (Exception ignored) {}
+            });
+        }
+    }
+
+    @Test public void runtimeAbiIsCurrent() {
         require(ActivityJarTransformer.CURRENT_RUNTIME_ABI == 6,
                 "Activity runtime ABI must be bumped when the host/plugin bridge changes");
-        Path root = Files.createTempDirectory("x2c-activity-transform-");
-        try {
-            Path input = root.resolve("input.jar");
-            Path first = root.resolve("first.jar");
-            Path second = root.resolve("second.jar");
-            writeInput(input);
-            ActivityTransformResult result = new ActivityJarTransformer().transform(
-                    input.toFile(), first.toFile(), "sample.plugin");
-            new ActivityJarTransformer().transform(
-                    input.toFile(), second.toFile(), "sample.plugin");
-            require(result.activities.size() == 4, "Expected four transformed Activities");
-            require(result.services.size() == 2, "Expected two transformed Services");
-            require(result.receivers.size() == 2, "Expected two transformed Receivers");
-            require(result.providers.size() == 2, "Expected two transformed Providers");
-            require("sample.plugin".equals(result.pluginId), "Wrong plugin ID");
-            require(Arrays.equals(Files.readAllBytes(first), Files.readAllBytes(second)),
-                    "Transformed JAR must be deterministic");
+    }
 
-            Map<String, byte[]> classes = readJar(first.toFile());
-            verifyActivity(
-                    classes.get("sample/FirstActivity.class"),
-                    "SINGLE_TOP",
-                    "sample.detail.light.v1",
-                    "TRANSLUCENT");
-            verifyActivity(
-                    classes.get("sample/SecondActivity.class"), "STANDARD", "", "OPAQUE");
-            verifyActivityHierarchy(classes);
-            verifySharedBaseHierarchy(classes);
-            verifySuperclass(classes.get("sample/ProbeService.class"),
-                    "dev/x2c/plugin/runtime/PluginService",
-                    "Service superclass was not transformed");
-            verifySuperclass(classes.get("sample/ProbeReceiver.class"),
-                    "dev/x2c/plugin/runtime/PluginReceiver",
-                    "Receiver superclass was not transformed");
-            verifySuperclass(classes.get("sample/ProbeProvider.class"),
-                    "dev/x2c/plugin/runtime/PluginContentProvider",
-                    "Provider superclass was not transformed");
-            verifySuperclass(classes.get("sample/SharedProbeService.class"),
-                    "dev/x2c/plugin/base/BasePluginService",
-                    "Shared Service base must retain its host ClassLoader boundary");
-            verifySuperclass(classes.get("sample/SharedProbeReceiver.class"),
-                    "dev/x2c/plugin/base/BasePluginReceiver",
-                    "Shared Receiver base must retain its host ClassLoader boundary");
-            verifySuperclass(classes.get("sample/SharedProbeProvider.class"),
-                    "dev/x2c/plugin/base/BasePluginProvider",
-                    "Shared Provider base must retain its host ClassLoader boundary");
-            verifyHelperCallSite(classes.get("sample/Helper.class"));
-            verifyMethodReferences(classes.get("sample/MethodReferenceHelper.class"));
-            verifyContentResolverCallSite(classes.get("sample/ProviderClient.class"));
-            verifyRegistry(classes.get(
-                    "dev/x2c/generated/plugin/ComponentRegistry.class"));
-            verifyExternalDependencyClosure(root);
-            verifyCompileOnlyBaseClosure(root);
-            verifyHostFallbackWithoutBusinessBase(root);
-            verifyCompileOnlyStructuralClosure(root);
-            verifyCompileOnlyAnonymousClassClosure(root);
-            verifyActivityApiPolicy(root);
-            verifyFailClosed(root);
-            System.out.println("ActivityJarTransformerSelfTest: passed");
-        } finally {
-            try (java.util.stream.Stream<Path> paths = Files.walk(root)) {
-                paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
-                    try { Files.delete(path); } catch (Exception ignored) {}
-                });
-            }
-        }
+    @Test public void transformsEveryComponentDeterministically() {
+        require(result.activities.size() == 4, "Expected four transformed Activities");
+        require(result.services.size() == 2, "Expected two transformed Services");
+        require(result.receivers.size() == 2, "Expected two transformed Receivers");
+        require(result.providers.size() == 2, "Expected two transformed Providers");
+        require("sample.plugin".equals(result.pluginId), "Wrong plugin ID");
+        require(Arrays.equals(firstOutput, secondOutput), "Transformed JAR must be deterministic");
+    }
+
+    @Test public void recordsActivityMetadata() {
+        verifyActivity(
+                classes.get("sample/FirstActivity.class"),
+                "SINGLE_TOP",
+                "sample.detail.light.v1",
+                "TRANSLUCENT");
+        verifyActivity(classes.get("sample/SecondActivity.class"), "STANDARD", "", "OPAQUE");
+    }
+
+    @Test public void rewritesActivityHierarchies() {
+        verifyActivityHierarchy(classes);
+        verifySharedBaseHierarchy(classes);
+    }
+
+    @Test public void rewritesServiceReceiverAndProviderRoots() {
+        verifySuperclass(classes.get("sample/ProbeService.class"),
+                "dev/x2c/plugin/runtime/PluginService",
+                "Service superclass was not transformed");
+        verifySuperclass(classes.get("sample/ProbeReceiver.class"),
+                "dev/x2c/plugin/runtime/PluginReceiver",
+                "Receiver superclass was not transformed");
+        verifySuperclass(classes.get("sample/ProbeProvider.class"),
+                "dev/x2c/plugin/runtime/PluginContentProvider",
+                "Provider superclass was not transformed");
+        verifySuperclass(classes.get("sample/SharedProbeService.class"),
+                "dev/x2c/plugin/base/BasePluginService",
+                "Shared Service base must retain its host ClassLoader boundary");
+        verifySuperclass(classes.get("sample/SharedProbeReceiver.class"),
+                "dev/x2c/plugin/base/BasePluginReceiver",
+                "Shared Receiver base must retain its host ClassLoader boundary");
+        verifySuperclass(classes.get("sample/SharedProbeProvider.class"),
+                "dev/x2c/plugin/base/BasePluginProvider",
+                "Shared Provider base must retain its host ClassLoader boundary");
+    }
+
+    @Test public void bridgesFinalActivityApiCallSites() {
+        verifyHelperCallSite(classes.get("sample/Helper.class"));
+    }
+
+    @Test public void rewritesMethodReferences() {
+        verifyMethodReferences(classes.get("sample/MethodReferenceHelper.class"));
+    }
+
+    @Test public void virtualizesContentResolverCalls() {
+        verifyContentResolverCallSite(classes.get("sample/ProviderClient.class"));
+    }
+
+    @Test public void generatesDirectRegistry() {
+        verifyRegistry(classes.get("dev/x2c/generated/plugin/ComponentRegistry.class"));
+    }
+
+    @Test public void packagesExternalDependencyClosure() throws Exception {
+        verifyExternalDependencyClosure(root);
+    }
+
+    @Test public void copiesMarkedCompileOnlyBaseClosure() throws Exception {
+        verifyCompileOnlyBaseClosure(root);
+    }
+
+    @Test public void fallsBackToHostWithoutBusinessBase() throws Exception {
+        verifyHostFallbackWithoutBusinessBase(root);
+    }
+
+    @Test public void closesCompileOnlyStructuralClosure() throws Exception {
+        verifyCompileOnlyStructuralClosure(root);
+    }
+
+    @Test public void closesCompileOnlyAnonymousClasses() throws Exception {
+        verifyCompileOnlyAnonymousClassClosure(root);
+    }
+
+    @Test public void enforcesActivityApiPolicy() throws Exception {
+        verifyActivityApiPolicy(root);
+    }
+
+    @Test public void failsClosed() throws Exception {
+        verifyFailClosed(root);
     }
 
     private static void verifyExternalDependencyClosure(Path root) throws Exception {

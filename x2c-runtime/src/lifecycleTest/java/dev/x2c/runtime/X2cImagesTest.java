@@ -5,27 +5,53 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.AfterClass;
+import org.junit.BeforeClass;
+import org.junit.Test;
 
 /** Pure-JVM tests for the static image request index using Android doubles. */
 public final class X2cImagesTest {
     private static final String MODULE = "images.test";
 
-    public static void main(String[] args) throws Exception {
+    @BeforeClass public static void registerAssets() {
         X2cImages.register(asset("a"));
         X2cImages.register(asset("b"));
-        viewIsCollectableWhileItsRequestNeverCompletes();
-        cancelReachesARequestOnlyOwnedByTheView();
-        terminalCallbackReleasesTheRequest();
-        synchronousCompletionLeavesNothingPending();
-        staleCompletionDoesNotReleaseTheNewerRequest();
-        failedLookupStillCancelsThePreviousRequest();
-        viewOwnsExactlyOneSlotAcrossLoads();
+    }
+
+    @AfterClass public static void unregisterAssets() {
         X2cImages.unregisterModule(MODULE);
-        System.out.println("X2cImagesTest: passed");
+    }
+
+    @Test public void viewIsCollectableWhileItsRequestNeverCompletes() throws Exception {
+        viewIsCollectableWhileItsRequestNeverCompletesScenario();
+    }
+
+    @Test public void cancelReachesARequestOnlyOwnedByTheView() throws Exception {
+        cancelReachesARequestOnlyOwnedByTheViewScenario();
+    }
+
+    @Test public void terminalCallbackReleasesTheRequest() throws Exception {
+        terminalCallbackReleasesTheRequestScenario();
+    }
+
+    @Test public void synchronousCompletionLeavesNothingPending() throws Exception {
+        synchronousCompletionLeavesNothingPendingScenario();
+    }
+
+    @Test public void staleCompletionDoesNotReleaseTheNewerRequest() throws Exception {
+        staleCompletionDoesNotReleaseTheNewerRequestScenario();
+    }
+
+    @Test public void failedLookupStillCancelsThePreviousRequest() throws Exception {
+        failedLookupStillCancelsThePreviousRequestScenario();
+    }
+
+    @Test public void viewOwnsExactlyOneSlotAcrossLoads() throws Exception {
+        viewOwnsExactlyOneSlotAcrossLoadsScenario();
     }
 
     /** The old WeakHashMap<ImageView, ImageRequest> could never clear: value → request → key. */
-    private static void viewIsCollectableWhileItsRequestNeverCompletes() throws Exception {
+    private static void viewIsCollectableWhileItsRequestNeverCompletesScenario() throws Exception {
         final AtomicInteger loads = new AtomicInteger();
         X2cImages.setLoader(new ImageLoader() {
             @Override public ImageRequest load(ImageView target, ImageAsset asset) {
@@ -54,7 +80,7 @@ public final class X2cImagesTest {
     }
 
     /** Hosts often return a fresh lambda; it must stay cancellable while the view is alive. */
-    private static void cancelReachesARequestOnlyOwnedByTheView() throws Exception {
+    private static void cancelReachesARequestOnlyOwnedByTheViewScenario() throws Exception {
         final AtomicInteger cancelled = new AtomicInteger();
         X2cImages.setLoader(new ImageLoader() {
             @Override public ImageRequest load(ImageView target, ImageAsset asset) {
@@ -74,7 +100,7 @@ public final class X2cImagesTest {
         check(!X2cImages.hasPendingRequest(view), "cancelled request is still pending");
     }
 
-    private static void terminalCallbackReleasesTheRequest() {
+    private static void terminalCallbackReleasesTheRequestScenario() {
         RecordingLoader loader = install();
         ImageView view = new ImageView();
         X2cImages.load(view, MODULE, "a");
@@ -89,7 +115,7 @@ public final class X2cImagesTest {
         check(!X2cImages.hasPendingRequest(view), "failed request is still pending");
     }
 
-    private static void synchronousCompletionLeavesNothingPending() {
+    private static void synchronousCompletionLeavesNothingPendingScenario() {
         X2cImages.setLoader(new ImageLoader() {
             @Override public ImageRequest load(ImageView target, ImageAsset asset) {
                 throw new AssertionError("callback-aware overload expected");
@@ -106,7 +132,7 @@ public final class X2cImagesTest {
         check(!X2cImages.hasPendingRequest(view), "synchronously completed request is pending");
     }
 
-    private static void staleCompletionDoesNotReleaseTheNewerRequest() {
+    private static void staleCompletionDoesNotReleaseTheNewerRequestScenario() {
         RecordingLoader loader = install();
         ImageView view = new ImageView();
         X2cImages.load(view, MODULE, "a");
@@ -118,7 +144,7 @@ public final class X2cImagesTest {
         check(loader.requests.get(1).cancelled == 1, "newer request was not cancelled");
     }
 
-    private static void failedLookupStillCancelsThePreviousRequest() {
+    private static void failedLookupStillCancelsThePreviousRequestScenario() {
         RecordingLoader loader = install();
         ImageView view = new ImageView();
         X2cImages.load(view, MODULE, "a");
@@ -131,7 +157,7 @@ public final class X2cImagesTest {
         check(loader.requests.get(0).cancelled == 1, "previous request survived a failed load");
     }
 
-    private static void viewOwnsExactlyOneSlotAcrossLoads() {
+    private static void viewOwnsExactlyOneSlotAcrossLoadsScenario() {
         install();
         ImageView view = new ImageView();
         for (int index = 0; index < 5; index++) X2cImages.load(view, MODULE, "a");

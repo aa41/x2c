@@ -11,127 +11,26 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import javax.tools.ToolProvider;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
 
-/**
- * Dependency-free test runner so the plugin can be verified in an offline Android build
- * environment.
- */
+/** Resource compiler tests: parsing, code generation, fail-closed rejections and compilation. */
 public final class ResourceCompilerSelfTest {
   private Path temporaryDirectory;
 
-  public static void main(String[] args) throws Exception {
-    ResourceCompilerSelfTest tests = new ResourceCompilerSelfTest();
-    tests.run(
-        "compilesValuesShapeAndLayoutDeterministically",
-        tests::compilesValuesShapeAndLayoutDeterministically);
-    tests.run("decodesAndroidTextEscapes", tests::decodesAndroidTextEscapes);
-    tests.run("rejectsUnknownAndroidTextEscape", tests::rejectsUnknownAndroidTextEscape);
-    tests.run("processesStringWhitespaceAndQuotesLikeAapt2", tests::processesStringWhitespaceAndQuotesLikeAapt2);
-    tests.run("rejectsUnescapedApostrophe", tests::rejectsUnescapedApostrophe);
-    tests.run("detectsFullFormatterSyntax", tests::detectsFullFormatterSyntax);
-    tests.run("emitsInputTypeClassBits", tests::emitsInputTypeClassBits);
-    tests.run("appliesBackgroundBeforePadding", tests::appliesBackgroundBeforePadding);
-    tests.run("followsAndroidPaddingPrecedence", tests::followsAndroidPaddingPrecedence);
-    tests.run("followsAndroidMarginPrecedence", tests::followsAndroidMarginPrecedence);
-    tests.run("rollsBackPartialModuleRegistration", tests::rollsBackPartialModuleRegistration);
-    tests.run("generatesStableSyntheticIdsAndR2", tests::generatesStableSyntheticIdsAndR2);
-    tests.run(
-        "namespacesSyntheticViewIdsForAndroidApis",
-        tests::namespacesSyntheticViewIdsForAndroidApis);
-    tests.run("generatesCompletePluginR2Namespace", tests::generatesCompletePluginR2Namespace);
-    tests.run("generatesHostBackedR2", tests::generatesHostBackedR2);
-    tests.run(
-        "generatesMultipleLayoutsAndModuleRegistry",
-        tests::generatesMultipleLayoutsAndModuleRegistry);
-    tests.run("generatesAutomaticModuleBootstrap", tests::generatesAutomaticModuleBootstrap);
-    tests.run("omitsGeneratedFacadeAndEmptyHelpers", tests::omitsGeneratedFacadeAndEmptyHelpers);
-    tests.run("rejectsUndeclaredSyntheticId", tests::rejectsUndeclaredSyntheticId);
-    tests.run("compilesFrameworkViewGroupMatrix", tests::compilesFrameworkViewGroupMatrix);
-    tests.run("compilesExtendedValuesAndDrawables", tests::compilesExtendedValuesAndDrawables);
-    tests.run("rejectsRingSizingBelowApi29", tests::rejectsRingSizingBelowApi29);
-    tests.run(
-        "emitsCustomViewConstructorsAndCommonProperties",
-        tests::emitsCustomViewConstructorsAndCommonProperties);
-    tests.run(
-        "compilesLayoutInflaterCompatibleInclude",
-        tests::compilesLayoutInflaterCompatibleInclude);
-    tests.run("rejectsUnsupportedIncludeAttribute", tests::rejectsUnsupportedIncludeAttribute);
-    tests.run("rejectsCyclicLayoutIncludes", tests::rejectsCyclicLayoutIncludes);
-    tests.run(
-        "generatesParentAwareRootLayoutParams",
-        tests::generatesParentAwareRootLayoutParams);
-    tests.run(
-        "inheritsFrameworkBehaviorForCustomViews",
-        tests::inheritsFrameworkBehaviorForCustomViews);
-    tests.run(
-        "infersHostResourcesInPluginLayouts",
-        tests::infersHostResourcesInPluginLayouts);
-    tests.run("emitsRuntimeHostBooleanRules", tests::emitsRuntimeHostBooleanRules);
-    tests.run(
-        "rejectsHostResourcesInsideGeneratedDrawables",
-        tests::rejectsHostResourcesInsideGeneratedDrawables);
-    tests.run(
-        "rejectsUnknownResourcesInNormalLayouts",
-        tests::rejectsUnknownResourcesInNormalLayouts);
-    tests.run("rejectsInvalidScrollbarFlags", tests::rejectsInvalidScrollbarFlags);
-    tests.run(
-        "supportsGenericAndCustomLayoutParamsViewGroups",
-        tests::supportsGenericAndCustomLayoutParamsViewGroups);
-    tests.run(
-        "rejectsAmbiguousFrameworkAndCustomContainerContracts",
-        tests::rejectsAmbiguousFrameworkAndCustomContainerContracts);
-    tests.run(
-        "normalizesBlankFrameworkBase",
-        tests::normalizesBlankFrameworkBase);
-    tests.run(
-        "rejectsUndeclaredLayoutParamsAttribute", tests::rejectsUndeclaredLayoutParamsAttribute);
-    tests.run("rejectsInvalidContainerContract", tests::rejectsInvalidContainerContract);
-    tests.run(
-        "rejectsResourceClassBytecodeReferences", tests::rejectsResourceClassBytecodeReferences);
-    tests.run(
-        "rejectsDynamicResourceApiBytecodeReferences",
-        tests::rejectsDynamicResourceApiBytecodeReferences);
-    tests.run("rejectsStyleableAndThemeReferences", tests::rejectsStyleableAndThemeReferences);
-    tests.run("rejectsDrawableKindCollision", tests::rejectsDrawableKindCollision);
-    tests.run("compilesDrawableSelector", tests::compilesDrawableSelector);
-    tests.run("rejectsBitmapInsideDrawableSelector", tests::rejectsBitmapInsideDrawableSelector);
-    tests.run(
-        "rejectsPluginBitmapCompoundDrawable",
-        tests::rejectsPluginBitmapCompoundDrawable);
-    tests.run(
-        "compilesNormalBitmapCompoundDrawable",
-        tests::compilesNormalBitmapCompoundDrawable);
-    tests.run(
-        "prefersPluginDrawableOverHostFallback",
-        tests::prefersPluginDrawableOverHostFallback);
-    tests.run("rejectsCyclicDrawableSelector", tests::rejectsCyclicDrawableSelector);
-    tests.run("rejectsInvalidBitmapSignature", tests::rejectsInvalidBitmapSignature);
-    tests.run("rejectsUnregisteredCustomView", tests::rejectsUnregisteredCustomView);
-    tests.run("rejectsUndeclaredCustomAttribute", tests::rejectsUndeclaredCustomAttribute);
-    tests.run("rejectsInvalidCustomViewConstructor", tests::rejectsInvalidCustomViewConstructor);
-    tests.run("rejectsInvalidCustomAttributeType", tests::rejectsInvalidCustomAttributeType);
-    tests.run("rejectsQualifiers", tests::rejectsQualifiers);
-    tests.run("rejectsBitmapWithoutImmutableLock", tests::rejectsBitmapWithoutImmutableLock);
-    tests.run("keepsBitmapHostBackedInNormalMode", tests::keepsBitmapHostBackedInNormalMode);
-    tests.run("rejectsExternalEntities", tests::rejectsExternalEntities);
-    tests.run("verifiesBitmapDigestAgainstLock", tests::verifiesBitmapDigestAgainstLock);
-    tests.run("rejectsManifestComponents", tests::rejectsManifestComponents);
-    tests.run("allowsManifestComponentsInNormalMode", tests::allowsManifestComponentsInNormalMode);
-    System.out.println("ResourceCompilerSelfTest: 60 tests passed");
-  }
-
-  private void run(String name, ThrowingRunnable test) throws Exception {
+  @Before
+  public void createTemporaryDirectory() throws IOException {
     temporaryDirectory = Files.createTempDirectory("x2c-compiler-test-");
-    try {
-      test.run();
-    } catch (Throwable error) {
-      throw new AssertionError(name + " failed", error);
-    } finally {
-      deleteTree(temporaryDirectory);
-    }
   }
 
-  private void compilesValuesShapeAndLayoutDeterministically() throws Exception {
+  @After
+  public void deleteTemporaryDirectory() throws IOException {
+    deleteTree(temporaryDirectory);
+  }
+
+  @Test
+  public void compilesValuesShapeAndLayoutDeterministically() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("values/content.xml"),
@@ -202,7 +101,8 @@ public final class ResourceCompilerSelfTest {
     assertGeneratedSourcesCompile(first.resolve("src"));
   }
 
-  private void decodesAndroidTextEscapes() throws Exception {
+  @Test
+  public void decodesAndroidTextEscapes() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("values/strings.xml"),
@@ -234,7 +134,8 @@ public final class ResourceCompilerSelfTest {
     assertGeneratedSourcesCompile();
   }
 
-  private void rejectsUnknownAndroidTextEscape() throws Exception {
+  @Test
+  public void rejectsUnknownAndroidTextEscape() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/screen.xml"),
@@ -253,7 +154,8 @@ public final class ResourceCompilerSelfTest {
         "Unsupported Android text escape sequence: \\x");
   }
 
-  private void processesStringWhitespaceAndQuotesLikeAapt2() throws Exception {
+  @Test
+  public void processesStringWhitespaceAndQuotesLikeAapt2() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("values/strings.xml"),
@@ -293,7 +195,8 @@ public final class ResourceCompilerSelfTest {
     assertGeneratedSourcesCompile();
   }
 
-  private void rejectsUnescapedApostrophe() throws Exception {
+  @Test
+  public void rejectsUnescapedApostrophe() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("values/strings.xml"),
@@ -306,7 +209,8 @@ public final class ResourceCompilerSelfTest {
         expectFailure(() -> compile(res, null)).getMessage(), "Unescaped apostrophe");
   }
 
-  private void detectsFullFormatterSyntax() throws Exception {
+  @Test
+  public void detectsFullFormatterSyntax() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("values/strings.xml"),
@@ -338,7 +242,8 @@ public final class ResourceCompilerSelfTest {
     }
   }
 
-  private void emitsInputTypeClassBits() throws Exception {
+  @Test
+  public void emitsInputTypeClassBits() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/screen.xml"),
@@ -365,7 +270,8 @@ public final class ResourceCompilerSelfTest {
     assertGeneratedSourcesCompile();
   }
 
-  private void appliesBackgroundBeforePadding() throws Exception {
+  @Test
+  public void appliesBackgroundBeforePadding() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("drawable/padded.xml"),
@@ -391,7 +297,8 @@ public final class ResourceCompilerSelfTest {
     assertGeneratedSourcesCompile();
   }
 
-  private void followsAndroidPaddingPrecedence() throws Exception {
+  @Test
+  public void followsAndroidPaddingPrecedence() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/screen.xml"),
@@ -436,7 +343,8 @@ public final class ResourceCompilerSelfTest {
     assertGeneratedSourcesCompile();
   }
 
-  private void followsAndroidMarginPrecedence() throws Exception {
+  @Test
+  public void followsAndroidMarginPrecedence() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("values/dimens.xml"),
@@ -490,7 +398,8 @@ public final class ResourceCompilerSelfTest {
     assertGeneratedSourcesCompile();
   }
 
-  private void rollsBackPartialModuleRegistration() throws Exception {
+  @Test
+  public void rollsBackPartialModuleRegistration() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/screen.xml"),
@@ -599,7 +508,8 @@ public final class ResourceCompilerSelfTest {
     return null;
   }
 
-  private void generatesStableSyntheticIdsAndR2() throws Exception {
+  @Test
+  public void generatesStableSyntheticIdsAndR2() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("values/ids.xml"),
@@ -644,7 +554,8 @@ public final class ResourceCompilerSelfTest {
         "X2cIds.java should not duplicate the canonical R2 namespace");
   }
 
-  private void namespacesSyntheticViewIdsForAndroidApis() throws Exception {
+  @Test
+  public void namespacesSyntheticViewIdsForAndroidApis() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("values/ids.xml"),
@@ -693,7 +604,8 @@ public final class ResourceCompilerSelfTest {
         "The generated package must participate in cross-module synthetic ID allocation");
   }
 
-  private void generatesMultipleLayoutsAndModuleRegistry() throws Exception {
+  @Test
+  public void generatesMultipleLayoutsAndModuleRegistry() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     for (String name : List.of("activity_main", "dialog_account", "row_profile")) {
       write(
@@ -737,7 +649,8 @@ public final class ResourceCompilerSelfTest {
     assertGeneratedSourcesCompile();
   }
 
-  private void generatesAutomaticModuleBootstrap() throws Exception {
+  @Test
+  public void generatesAutomaticModuleBootstrap() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/screen.xml"),
@@ -767,7 +680,8 @@ public final class ResourceCompilerSelfTest {
     assertContains(source, "return sample.internal.generated.X2cModule.NAME");
   }
 
-  private void omitsGeneratedFacadeAndEmptyHelpers() throws Exception {
+  @Test
+  public void omitsGeneratedFacadeAndEmptyHelpers() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/screen.xml"),
@@ -804,7 +718,8 @@ public final class ResourceCompilerSelfTest {
         "Modules without CDN images must not reference an image bridge");
   }
 
-  private void generatesCompletePluginR2Namespace() throws Exception {
+  @Test
+  public void generatesCompletePluginR2Namespace() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("values/resources.xml"),
@@ -859,7 +774,8 @@ public final class ResourceCompilerSelfTest {
     assertGeneratedSourcesCompile();
   }
 
-  private void generatesHostBackedR2() throws Exception {
+  @Test
+  public void generatesHostBackedR2() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("values/resources.xml"),
@@ -937,7 +853,8 @@ public final class ResourceCompilerSelfTest {
     assertGeneratedSourcesCompile();
   }
 
-  private void rejectsUndeclaredSyntheticId() throws Exception {
+  @Test
+  public void rejectsUndeclaredSyntheticId() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/content.xml"),
@@ -951,7 +868,8 @@ public final class ResourceCompilerSelfTest {
         expectFailure(() -> compile(res, null)).getMessage(), "Unknown ID reference: @id/missing");
   }
 
-  private void compilesFrameworkViewGroupMatrix() throws Exception {
+  @Test
+  public void compilesFrameworkViewGroupMatrix() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/matrix.xml"),
@@ -1001,7 +919,8 @@ public final class ResourceCompilerSelfTest {
     assertGeneratedSourcesCompile();
   }
 
-  private void compilesExtendedValuesAndDrawables() throws Exception {
+  @Test
+  public void compilesExtendedValuesAndDrawables() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("values/resources.xml"),
@@ -1072,7 +991,8 @@ public final class ResourceCompilerSelfTest {
     assertGeneratedSourcesCompile();
   }
 
-  private void rejectsRingSizingBelowApi29() throws Exception {
+  @Test
+  public void rejectsRingSizingBelowApi29() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("drawable/ring.xml"),
@@ -1084,7 +1004,8 @@ public final class ResourceCompilerSelfTest {
         expectFailure(() -> compile(res, null)).getMessage(), "requires x2c.minApi >= 29");
   }
 
-  private void emitsCustomViewConstructorsAndCommonProperties() throws Exception {
+  @Test
+  public void emitsCustomViewConstructorsAndCommonProperties() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("values/content.xml"),
@@ -1186,7 +1107,8 @@ public final class ResourceCompilerSelfTest {
         Files.readString(temporaryDirectory.resolve("report/report.json")), "\"customViews\": 3");
   }
 
-  private void compilesLayoutInflaterCompatibleInclude() throws Exception {
+  @Test
+  public void compilesLayoutInflaterCompatibleInclude() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/title.xml"),
@@ -1236,7 +1158,8 @@ public final class ResourceCompilerSelfTest {
     assertGeneratedSourcesCompile();
   }
 
-  private void rejectsUnsupportedIncludeAttribute() throws Exception {
+  @Test
+  public void rejectsUnsupportedIncludeAttribute() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/title.xml"),
@@ -1260,7 +1183,8 @@ public final class ResourceCompilerSelfTest {
         "Unsupported attribute on <include>: android:visiblity");
   }
 
-  private void generatesParentAwareRootLayoutParams() throws Exception {
+  @Test
+  public void generatesParentAwareRootLayoutParams() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/screen.xml"),
@@ -1296,7 +1220,8 @@ public final class ResourceCompilerSelfTest {
     assertGeneratedSourcesCompile();
   }
 
-  private void rejectsCyclicLayoutIncludes() throws Exception {
+  @Test
+  public void rejectsCyclicLayoutIncludes() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/first.xml"),
@@ -1322,7 +1247,8 @@ public final class ResourceCompilerSelfTest {
         "Cyclic <include> layout reference");
   }
 
-  private void inheritsFrameworkBehaviorForCustomViews() throws Exception {
+  @Test
+  public void inheritsFrameworkBehaviorForCustomViews() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("values/content.xml"),
@@ -1380,7 +1306,8 @@ public final class ResourceCompilerSelfTest {
     assertContains(layout, "view1.setCompoundDrawablePadding(Math.round(");
   }
 
-  private void infersHostResourcesInPluginLayouts() throws Exception {
+  @Test
+  public void infersHostResourcesInPluginLayouts() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/screen.xml"),
@@ -1416,7 +1343,8 @@ public final class ResourceCompilerSelfTest {
     assertGeneratedSourcesCompile();
   }
 
-  private void emitsRuntimeHostBooleanRules() throws Exception {
+  @Test
+  public void emitsRuntimeHostBooleanRules() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/screen.xml"),
@@ -1434,7 +1362,8 @@ public final class ResourceCompilerSelfTest {
     assertContains(layout, "view1Params.addRule(RelativeLayout.CENTER_IN_PARENT)");
   }
 
-  private void rejectsAmbiguousFrameworkAndCustomContainerContracts() throws Exception {
+  @Test
+  public void rejectsAmbiguousFrameworkAndCustomContainerContracts() throws Exception {
     Path customViews = temporaryDirectory.resolve("custom-views.json");
     write(
         customViews,
@@ -1456,7 +1385,8 @@ public final class ResourceCompilerSelfTest {
         "frameworkBase and container cannot be combined");
   }
 
-  private void normalizesBlankFrameworkBase() throws Exception {
+  @Test
+  public void normalizesBlankFrameworkBase() throws Exception {
     Path customViews = temporaryDirectory.resolve("custom-views.json");
     write(
         customViews,
@@ -1474,7 +1404,8 @@ public final class ResourceCompilerSelfTest {
     compile(temporaryDirectory.resolve("res"), null, customViews);
   }
 
-  private void rejectsUnknownResourcesInNormalLayouts() throws Exception {
+  @Test
+  public void rejectsUnknownResourcesInNormalLayouts() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/screen.xml"),
@@ -1489,7 +1420,8 @@ public final class ResourceCompilerSelfTest {
         "Unknown string reference: @string/host_title");
   }
 
-  private void rejectsHostResourcesInsideGeneratedDrawables() throws Exception {
+  @Test
+  public void rejectsHostResourcesInsideGeneratedDrawables() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("drawable/panel.xml"),
@@ -1503,7 +1435,8 @@ public final class ResourceCompilerSelfTest {
         "Unknown color reference: @color/host_panel_color");
   }
 
-  private void rejectsInvalidScrollbarFlags() throws Exception {
+  @Test
+  public void rejectsInvalidScrollbarFlags() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/content.xml"),
@@ -1519,7 +1452,8 @@ public final class ResourceCompilerSelfTest {
         "scrollbars must be none, horizontal, vertical, or horizontal|vertical");
   }
 
-  private void supportsGenericAndCustomLayoutParamsViewGroups() throws Exception {
+  @Test
+  public void supportsGenericAndCustomLayoutParamsViewGroups() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("values/content.xml"),
@@ -1608,7 +1542,8 @@ public final class ResourceCompilerSelfTest {
     assertBefore(layout, "view0.addView(view1, view1Params)", "view0.onX2cChildrenReady()");
   }
 
-  private void rejectsUndeclaredLayoutParamsAttribute() throws Exception {
+  @Test
+  public void rejectsUndeclaredLayoutParamsAttribute() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/content.xml"),
@@ -1634,7 +1569,8 @@ public final class ResourceCompilerSelfTest {
         "Unsupported LayoutParams attribute for parent sample.FlowLayout: app:layout_unknown");
   }
 
-  private void rejectsInvalidContainerContract() throws Exception {
+  @Test
+  public void rejectsInvalidContainerContract() throws Exception {
     Path incompleteFactory = temporaryDirectory.resolve("incomplete-factory.json");
     write(
         incompleteFactory,
@@ -1670,7 +1606,8 @@ public final class ResourceCompilerSelfTest {
         "marginLayoutParams requires a ViewGroup.MarginLayoutParams subclass");
   }
 
-  private void rejectsResourceClassBytecodeReferences() throws Exception {
+  @Test
+  public void rejectsResourceClassBytecodeReferences() throws Exception {
     Path classes =
         compileJava(
             Map.of(
@@ -1695,7 +1632,8 @@ public final class ResourceCompilerSelfTest {
         "Android resource class reference is forbidden: sample.R$string");
   }
 
-  private void rejectsDynamicResourceApiBytecodeReferences() throws Exception {
+  @Test
+  public void rejectsDynamicResourceApiBytecodeReferences() throws Exception {
     Path classes =
         compileJava(
             Map.of(
@@ -1724,7 +1662,8 @@ public final class ResourceCompilerSelfTest {
         "Dynamic/styleable resource API is forbidden: android.content.res.Resources.getIdentifier");
   }
 
-  private void rejectsStyleableAndThemeReferences() throws Exception {
+  @Test
+  public void rejectsStyleableAndThemeReferences() throws Exception {
     Path styleableRes = temporaryDirectory.resolve("styleable/res");
     write(
         styleableRes.resolve("values/attrs.xml"),
@@ -1755,7 +1694,8 @@ public final class ResourceCompilerSelfTest {
         "Theme attribute references are not supported");
   }
 
-  private void rejectsDrawableKindCollision() throws Exception {
+  @Test
+  public void rejectsDrawableKindCollision() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("values/colors.xml"),
@@ -1773,7 +1713,8 @@ public final class ResourceCompilerSelfTest {
         "Conflicting @drawable/shared resources");
   }
 
-  private void compilesDrawableSelector() throws Exception {
+  @Test
+  public void compilesDrawableSelector() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("values/colors.xml"),
@@ -1828,7 +1769,8 @@ public final class ResourceCompilerSelfTest {
     assertGeneratedSourcesCompile();
   }
 
-  private void rejectsBitmapInsideDrawableSelector() throws Exception {
+  @Test
+  public void rejectsBitmapInsideDrawableSelector() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     writePng(res.resolve("drawable/hero.png"));
     write(
@@ -1843,7 +1785,8 @@ public final class ResourceCompilerSelfTest {
         "Drawable selector cannot synchronously include CDN bitmap: @drawable/hero");
   }
 
-  private void rejectsPluginBitmapCompoundDrawable() throws Exception {
+  @Test
+  public void rejectsPluginBitmapCompoundDrawable() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     writePng(res.resolve("drawable/icon.png"));
     write(
@@ -1861,7 +1804,8 @@ public final class ResourceCompilerSelfTest {
         "CDN bitmap cannot be used as a synchronous TextView compound drawable: @drawable/icon");
   }
 
-  private void compilesNormalBitmapCompoundDrawable() throws Exception {
+  @Test
+  public void compilesNormalBitmapCompoundDrawable() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     writePng(res.resolve("drawable/icon.png"));
     write(
@@ -1886,7 +1830,8 @@ public final class ResourceCompilerSelfTest {
     assertGeneratedSourcesCompile();
   }
 
-  private void prefersPluginDrawableOverHostFallback() throws Exception {
+  @Test
+  public void prefersPluginDrawableOverHostFallback() throws Exception {
     Path shapeRes = temporaryDirectory.resolve("shape-res");
     write(
         shapeRes.resolve("values/colors.xml"),
@@ -1926,7 +1871,8 @@ public final class ResourceCompilerSelfTest {
         "Expected a synchronous generated drawable, got: @drawable/shared");
   }
 
-  private void rejectsCyclicDrawableSelector() throws Exception {
+  @Test
+  public void rejectsCyclicDrawableSelector() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("drawable/first.xml"),
@@ -1946,7 +1892,8 @@ public final class ResourceCompilerSelfTest {
         expectFailure(() -> compile(res, null)).getMessage(), "Cyclic drawable selector reference");
   }
 
-  private void rejectsInvalidBitmapSignature() throws Exception {
+  @Test
+  public void rejectsInvalidBitmapSignature() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(res.resolve("drawable/fake.png"), "not a png");
     assertContains(
@@ -1954,7 +1901,8 @@ public final class ResourceCompilerSelfTest {
         "does not match .png format signature");
   }
 
-  private void rejectsUnregisteredCustomView() throws Exception {
+  @Test
+  public void rejectsUnregisteredCustomView() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/content.xml"),
@@ -1971,7 +1919,8 @@ public final class ResourceCompilerSelfTest {
         expectFailure(() -> compile(res, null)).getMessage(), "Unregistered custom View");
   }
 
-  private void rejectsUndeclaredCustomAttribute() throws Exception {
+  @Test
+  public void rejectsUndeclaredCustomAttribute() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("layout/content.xml"),
@@ -1997,7 +1946,8 @@ public final class ResourceCompilerSelfTest {
         "Unsupported custom attribute");
   }
 
-  private void rejectsInvalidCustomViewConstructor() throws Exception {
+  @Test
+  public void rejectsInvalidCustomViewConstructor() throws Exception {
     Path customViews = temporaryDirectory.resolve("custom-views.json");
     write(
         customViews,
@@ -2013,7 +1963,8 @@ public final class ResourceCompilerSelfTest {
         "Unsupported constructor");
   }
 
-  private void rejectsInvalidCustomAttributeType() throws Exception {
+  @Test
+  public void rejectsInvalidCustomAttributeType() throws Exception {
     Path customViews = temporaryDirectory.resolve("custom-views.json");
     write(
         customViews,
@@ -2032,7 +1983,8 @@ public final class ResourceCompilerSelfTest {
         "Unsupported custom attribute type");
   }
 
-  private void rejectsQualifiers() throws Exception {
+  @Test
+  public void rejectsQualifiers() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("values-zh/strings.xml"),
@@ -2041,13 +1993,15 @@ public final class ResourceCompilerSelfTest {
         expectFailure(() -> compile(res, null)).getMessage(), "qualifiers are not supported");
   }
 
-  private void rejectsBitmapWithoutImmutableLock() throws Exception {
+  @Test
+  public void rejectsBitmapWithoutImmutableLock() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     writePng(res.resolve("drawable/hero.png"));
     assertContains(expectFailure(() -> compile(res, null)).getMessage(), "assetLockFile");
   }
 
-  private void keepsBitmapHostBackedInNormalMode() throws Exception {
+  @Test
+  public void keepsBitmapHostBackedInNormalMode() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     writePng(res.resolve("drawable/local_product.png"));
     write(
@@ -2122,7 +2076,8 @@ public final class ResourceCompilerSelfTest {
         "\"bitmap=host-resource-table\"");
   }
 
-  private void rejectsExternalEntities() throws Exception {
+  @Test
+  public void rejectsExternalEntities() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     write(
         res.resolve("values/content.xml"),
@@ -2133,7 +2088,8 @@ public final class ResourceCompilerSelfTest {
     assertContains(expectFailure(() -> compile(res, null)).getMessage(), "Cannot parse XML");
   }
 
-  private void verifiesBitmapDigestAgainstLock() throws Exception {
+  @Test
+  public void verifiesBitmapDigestAgainstLock() throws Exception {
     Path res = temporaryDirectory.resolve("res");
     writePng(res.resolve("drawable/hero.png"));
     Path lock = temporaryDirectory.resolve("x2c-assets.lock.json");
@@ -2154,7 +2110,8 @@ public final class ResourceCompilerSelfTest {
     assertContains(expectFailure(() -> compile(res, lock)).getMessage(), "does not match");
   }
 
-  private void rejectsManifestComponents() throws Exception {
+  @Test
+  public void rejectsManifestComponents() throws Exception {
     Path manifest = temporaryDirectory.resolve("AndroidManifest.xml");
     write(
         manifest,
@@ -2168,7 +2125,8 @@ public final class ResourceCompilerSelfTest {
     assertContains(failure.getMessage(), "cannot preserve <application>");
   }
 
-  private void allowsManifestComponentsInNormalMode() throws Exception {
+  @Test
+  public void allowsManifestComponentsInNormalMode() throws Exception {
     Path manifest = temporaryDirectory.resolve("AndroidManifest.xml");
     write(
         manifest,

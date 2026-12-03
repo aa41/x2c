@@ -1,16 +1,21 @@
 package dev.x2c.runtime;
 
-public final class PluginHostConfigTest {
-    private PluginHostConfigTest() {}
+import org.junit.Test;
 
-    public static void main(String[] args) {
-        configurationIsImmutableAndNormalizesHostStyleNames();
-        equivalentConfigurationsHaveValueSemantics();
-        invalidAndDuplicateContractsFailClosed();
-        System.out.println("PluginHostConfigTest: passed");
+public final class PluginHostConfigTest {
+    @Test public void configurationIsImmutableAndNormalizesHostStyleNames() throws Exception {
+        configurationIsImmutableAndNormalizesHostStyleNamesScenario();
     }
 
-    private static void equivalentConfigurationsHaveValueSemantics() {
+    @Test public void equivalentConfigurationsHaveValueSemantics() throws Exception {
+        equivalentConfigurationsHaveValueSemanticsScenario();
+    }
+
+    @Test public void invalidAndDuplicateContractsFailClosed() throws Exception {
+        invalidAndDuplicateContractsFailClosedScenario();
+    }
+
+    private static void equivalentConfigurationsHaveValueSemanticsScenario() {
         PluginHostConfig first = PluginHostConfig.builder()
                 .defaultActivityTheme("@style/HostPluginDefault")
                 .activityTheme("commerce.detail.light.v1", 0x7f120001)
@@ -32,7 +37,7 @@ public final class PluginHostConfigTest {
         }
     }
 
-    private static void configurationIsImmutableAndNormalizesHostStyleNames() {
+    private static void configurationIsImmutableAndNormalizesHostStyleNamesScenario() {
         PluginHostConfig.Builder builder = PluginHostConfig.builder()
                 .defaultActivityTheme("@style/HostPluginDefault")
                 .activityTheme("commerce.detail.light.v1", 0x7f120001);
@@ -52,7 +57,7 @@ public final class PluginHostConfigTest {
         }
     }
 
-    private static void invalidAndDuplicateContractsFailClosed() {
+    private static void invalidAndDuplicateContractsFailClosedScenario() {
         expectFailure(() -> PluginHostConfig.builder().defaultActivityTheme(0), "must not be 0");
         expectFailure(
                 () -> PluginHostConfig.builder().activityTheme("bad key", 1),

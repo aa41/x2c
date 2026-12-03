@@ -20,24 +20,13 @@ dependencies {
     api(project(":x2c-runtime"))
     implementation(project(":x2c-plugin-api"))
     compileOnly(files("$androidSdkDirectory/platforms/android-36/android.jar"))
+    testImplementation("junit:junit:4.13.2")
 }
 
-val loaderTest by tasks.registering(JavaExec::class) {
-    group = "verification"
-    dependsOn(tasks.testClasses)
-    classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.x2c.plugin.loader.PluginDescriptorSelfTest")
+tasks.test {
+    useJUnit()
+    testLogging { events("failed"); showStandardStreams = false }
 }
-
-val repositoryTest by tasks.registering(JavaExec::class) {
-    group = "verification"
-    dependsOn(tasks.testClasses)
-    classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.x2c.plugin.loader.PluginRepositorySelfTest")
-}
-
-tasks.test { enabled = false }
-tasks.check { dependsOn(loaderTest, repositoryTest) }
 
 publishing {
     publications {

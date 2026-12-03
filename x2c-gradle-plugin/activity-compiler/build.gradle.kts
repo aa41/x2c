@@ -14,6 +14,7 @@ tasks.withType<JavaCompile>().configureEach {
 
 dependencies {
     implementation("org.ow2.asm:asm:9.8")
+    testImplementation("junit:junit:4.13.2")
 }
 
 publishing {
@@ -25,12 +26,7 @@ publishing {
     }
 }
 
-val compilerTest by tasks.registering(JavaExec::class) {
-    group = "verification"
-    dependsOn(tasks.testClasses)
-    classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.x2c.plugin.compiler.ActivityJarTransformerSelfTest")
+tasks.test {
+    useJUnit()
+    testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
-
-tasks.test { enabled = false }
-tasks.check { dependsOn(compilerTest) }

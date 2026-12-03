@@ -46,27 +46,15 @@ dependencies {
     compileOnly("com.android.tools.build:gradle:8.11.1")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("org.ow2.asm:asm:9.8")
+    testImplementation("junit:junit:4.13.2")
 
 }
 
-val compilerTest by tasks.registering(JavaExec::class) {
-    group = "verification"
-    description = "Runs the dependency-free resource compiler test suite."
-    dependsOn(tasks.testClasses)
-    classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.x2c.compiler.ResourceCompilerSelfTest")
+
+tasks.test {
+    useJUnit()
     javaLauncher.set(javaToolchains.launcherFor {
         languageVersion.set(JavaLanguageVersion.of(17))
     })
+    testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
-
-val desugaringBoundaryTest by tasks.registering(JavaExec::class) {
-    group = "verification"
-    description = "Verifies the plugin/host Java 8 interface desugaring boundary check."
-    dependsOn(tasks.testClasses)
-    classpath = sourceSets.test.get().runtimeClasspath
-    mainClass.set("dev.x2c.compiler.DesugaringBoundaryVerifierSelfTest")
-}
-
-tasks.test { enabled = false }
-tasks.check { dependsOn(compilerTest, desugaringBoundaryTest) }

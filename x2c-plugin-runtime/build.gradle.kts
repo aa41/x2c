@@ -39,7 +39,11 @@ afterEvaluate {
     }
 }
 
+// JUnit for the two JVM test suites below, which compile outside the Android variants.
+val jvmTestLibraries by configurations.creating
+
 dependencies {
+    jvmTestLibraries("junit:junit:4.13.2")
     implementation(project(":x2c-runtime"))
     api(project(":x2c-plugin-api"))
     api(project(":x2c-plugin-loader"))
@@ -57,19 +61,21 @@ val compileRuntimeCoreTest by tasks.registering(JavaCompile::class) {
             "src/main/java/dev/x2c/plugin/runtime/PluginSlotAllocator.java",
         ),
         layout.projectDirectory.file(
-            "src/test/java/dev/x2c/plugin/runtime/PluginSlotAllocatorTest.java",
+            "src/coreTest/java/dev/x2c/plugin/runtime/PluginSlotAllocatorTest.java",
         ),
     )
-    classpath = files()
+    classpath = jvmTestLibraries
     destinationDirectory.set(layout.buildDirectory.dir("runtime-core-test/classes"))
     options.release.set(8)
 }
 
-val runtimeCoreTest by tasks.registering(JavaExec::class) {
+val runtimeCoreTest by tasks.registering(Test::class) {
     group = "verification"
     dependsOn(compileRuntimeCoreTest)
-    classpath = files(compileRuntimeCoreTest.flatMap { it.destinationDirectory })
-    mainClass.set("dev.x2c.plugin.runtime.PluginSlotAllocatorTest")
+    testClassesDirs = files(compileRuntimeCoreTest.flatMap { it.destinationDirectory })
+    classpath = files(compileRuntimeCoreTest.flatMap { it.destinationDirectory }) + jvmTestLibraries
+    useJUnit()
+    testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 
 tasks.named("check") {
@@ -81,30 +87,36 @@ tasks.named("check") {
 // reported Activity API diff and regenerate the snapshot with -Px2c.updateActivityApi=true.
 val compileActivityApiPolicyTest by tasks.registering(JavaCompile::class) {
     source(layout.projectDirectory.dir("src/policyTest/java"))
-    classpath = files()
+    classpath = jvmTestLibraries
     destinationDirectory.set(layout.buildDirectory.dir("activity-api-policy-test/classes"))
     options.release.set(8)
 }
 
-val activityApiPolicyTest by tasks.registering(JavaExec::class) {
+val activityApiPolicyTest by tasks.registering(Test::class) {
     group = "verification"
     val runtimeJavac = tasks.named<JavaCompile>("compileReleaseJavaWithJavac")
     dependsOn(compileActivityApiPolicyTest, runtimeJavac)
+    testClassesDirs = files(compileActivityApiPolicyTest.flatMap { it.destinationDirectory })
     classpath = files(
         compileActivityApiPolicyTest.flatMap { it.destinationDirectory },
         runtimeJavac.flatMap { it.destinationDirectory },
         runtimeJavac.map { it.classpath },
         provider { android.bootClasspath },
-    )
-    mainClass.set("dev.x2c.plugin.runtime.ActivityApiPolicyTest")
+    ) + jvmTestLibraries
+    useJUnit()
+    testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
     val compilerResources = rootProject.layout.projectDirectory.dir(
         "x2c-gradle-plugin/activity-compiler/src/main/resources/dev/x2c/plugin/compiler",
     )
-    args(
-        compilerResources.file("plugin-activity-api.txt").asFile.absolutePath,
-        compilerResources.file("activity-api.txt").asFile.absolutePath,
-        (findProperty("x2c.updateActivityApi") ?: "false").toString(),
-    )
+    systemProperty("x2c.policyFile",
+        compilerResources.file("plugin-activity-api.txt").asFile.absolutePath)
+    systemProperty("x2c.snapshotFile",
+        compilerResources.file("activity-api.txt").asFile.absolutePath)
+    systemProperty("x2c.updateActivityApi",
+        (findProperty("x2c.updateActivityApi") ?: "false").toString())
+    inputs.file(compilerResources.file("plugin-activity-api.txt"))
+    inputs.file(compilerResources.file("activity-api.txt"))
+    // System properties are task inputs, so -Px2c.updateActivityApi=true always reruns it.
 }
 
 tasks.named("check") {

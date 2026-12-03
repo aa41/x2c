@@ -10,6 +10,8 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import org.junit.Before;
+import org.junit.Test;
 
 /** Pure-JVM protocol tests using Android doubles from an unpublished source directory. */
 public final class ActivityLifecycleRegistryTest {
@@ -21,22 +23,64 @@ public final class ActivityLifecycleRegistryTest {
             "preStopped", "stopped", "postStopped", "preSaved", "saved", "postSaved",
             "preDestroyed", "destroyed", "postDestroyed");
 
-    public static void main(String[] args) throws Exception {
-        for (int api : new int[] {21, 28, 29, 35}) {
-            Build.VERSION.SDK_INT = api;
-            nativeActivitiesPreserveIdentityStateAndOrder();
-            pluginCallbacksUseTheAttachedDelegateAndLeaveNativeCallbacksUntouched();
-        }
+    @Before public void useCurrentApiLevel() {
         Build.VERSION.SDK_INT = 35;
-        pluginLoaderScopesAreIsolatedAndCancellationIsSymmetric();
-        repeatedRegistrationIsIdempotentAndCallbackEqualityIsIgnored();
-        directAndBridgeRegistrationsAreIndependent();
-        preCreatedAllowsReentrantRegistrationAndCancellation();
-        callbackCodeRunsWithoutTheRegistryLock();
-        failedCreationNeverLeaksAContainerToBusinessCallbacks();
-        registrationFailuresRollBackAndUnregisterFailuresCanBeRetried();
-        callbackFailuresPropagateLikeNativeAndroid();
-        System.out.println("ActivityLifecycleRegistryTest: passed (API 21/28/29/35, 21 events)");
+    }
+
+    @Test public void nativeAndPluginCallbacksOnApi21() throws Exception {
+        Build.VERSION.SDK_INT = 21;
+        nativeActivitiesPreserveIdentityStateAndOrder();
+        pluginCallbacksUseTheAttachedDelegateAndLeaveNativeCallbacksUntouched();
+    }
+
+    @Test public void nativeAndPluginCallbacksOnApi28() throws Exception {
+        Build.VERSION.SDK_INT = 28;
+        nativeActivitiesPreserveIdentityStateAndOrder();
+        pluginCallbacksUseTheAttachedDelegateAndLeaveNativeCallbacksUntouched();
+    }
+
+    @Test public void nativeAndPluginCallbacksOnApi29() throws Exception {
+        Build.VERSION.SDK_INT = 29;
+        nativeActivitiesPreserveIdentityStateAndOrder();
+        pluginCallbacksUseTheAttachedDelegateAndLeaveNativeCallbacksUntouched();
+    }
+
+    @Test public void nativeAndPluginCallbacksOnApi35() throws Exception {
+        Build.VERSION.SDK_INT = 35;
+        nativeActivitiesPreserveIdentityStateAndOrder();
+        pluginCallbacksUseTheAttachedDelegateAndLeaveNativeCallbacksUntouched();
+    }
+
+    @Test public void pluginLoaderScopesAreIsolatedAndCancellationIsSymmetric() throws Exception {
+        pluginLoaderScopesAreIsolatedAndCancellationIsSymmetricScenario();
+    }
+
+    @Test public void repeatedRegistrationIsIdempotentAndCallbackEqualityIsIgnored() throws Exception {
+        repeatedRegistrationIsIdempotentAndCallbackEqualityIsIgnoredScenario();
+    }
+
+    @Test public void directAndBridgeRegistrationsAreIndependent() throws Exception {
+        directAndBridgeRegistrationsAreIndependentScenario();
+    }
+
+    @Test public void preCreatedAllowsReentrantRegistrationAndCancellation() throws Exception {
+        preCreatedAllowsReentrantRegistrationAndCancellationScenario();
+    }
+
+    @Test public void callbackCodeRunsWithoutTheRegistryLock() throws Exception {
+        callbackCodeRunsWithoutTheRegistryLockScenario();
+    }
+
+    @Test public void failedCreationNeverLeaksAContainerToBusinessCallbacks() throws Exception {
+        failedCreationNeverLeaksAContainerToBusinessCallbacksScenario();
+    }
+
+    @Test public void registrationFailuresRollBackAndUnregisterFailuresCanBeRetried() throws Exception {
+        registrationFailuresRollBackAndUnregisterFailuresCanBeRetriedScenario();
+    }
+
+    @Test public void callbackFailuresPropagateLikeNativeAndroid() throws Exception {
+        callbackFailuresPropagateLikeNativeAndroidScenario();
     }
 
     private static void nativeActivitiesPreserveIdentityStateAndOrder() {
@@ -82,7 +126,7 @@ public final class ActivityLifecycleRegistryTest {
         assertEquals(1, application.listenerCount());
     }
 
-    private static void pluginLoaderScopesAreIsolatedAndCancellationIsSymmetric() throws Exception {
+    private static void pluginLoaderScopesAreIsolatedAndCancellationIsSymmetricScenario() throws Exception {
         Activity first = pluginActivity();
         Activity second = pluginActivity();
         require(first.getClass() != second.getClass(), "same name must not imply same class identity");
@@ -116,7 +160,7 @@ public final class ActivityLifecycleRegistryTest {
         assertEquals(2, secondPlugin.events.size());
     }
 
-    private static void repeatedRegistrationIsIdempotentAndCallbackEqualityIsIgnored() {
+    private static void repeatedRegistrationIsIdempotentAndCallbackEqualityIsIgnoredScenario() {
         Application application = new Application();
         ActivityLifecycleRegistry registry = new ActivityLifecycleRegistry(application);
         Recorder first = new EqualRecorder();
@@ -136,7 +180,7 @@ public final class ActivityLifecycleRegistryTest {
         assertEquals(0, application.listenerCount());
     }
 
-    private static void preCreatedAllowsReentrantRegistrationAndCancellation() {
+    private static void preCreatedAllowsReentrantRegistrationAndCancellationScenario() {
         Application application = new Application();
         ActivityLifecycleRegistry registry = new ActivityLifecycleRegistry(application);
         Recorder removed = new Recorder();
@@ -161,7 +205,7 @@ public final class ActivityLifecycleRegistryTest {
         assertEquals(0, removed.events.size());
     }
 
-    private static void directAndBridgeRegistrationsAreIndependent() {
+    private static void directAndBridgeRegistrationsAreIndependentScenario() {
         Application application = new Application();
         ActivityLifecycleRegistry registry = new ActivityLifecycleRegistry(application);
         Recorder callbacks = new Recorder();
@@ -179,7 +223,7 @@ public final class ActivityLifecycleRegistryTest {
         assertEquals(1, application.listenerCount());
     }
 
-    private static void callbackCodeRunsWithoutTheRegistryLock() {
+    private static void callbackCodeRunsWithoutTheRegistryLockScenario() {
         Application application = new Application();
         ActivityLifecycleRegistry registry = new ActivityLifecycleRegistry(application);
         Recorder callbacks = new Recorder() {
@@ -202,7 +246,7 @@ public final class ActivityLifecycleRegistryTest {
         assertEquals(0, application.listenerCount());
     }
 
-    private static void failedCreationNeverLeaksAContainerToBusinessCallbacks() {
+    private static void failedCreationNeverLeaksAContainerToBusinessCallbacksScenario() {
         Application application = new Application();
         ActivityLifecycleRegistry registry = new ActivityLifecycleRegistry(application);
         Recorder callbacks = new Recorder();
@@ -215,7 +259,7 @@ public final class ActivityLifecycleRegistryTest {
                 () -> registry.dispatchPluginActivityPreCreated(new Activity(), null), "container");
     }
 
-    private static void registrationFailuresRollBackAndUnregisterFailuresCanBeRetried() {
+    private static void registrationFailuresRollBackAndUnregisterFailuresCanBeRetriedScenario() {
         Application application = new Application();
         ActivityLifecycleRegistry registry = new ActivityLifecycleRegistry(application);
         Recorder callback = new Recorder();
@@ -237,7 +281,7 @@ public final class ActivityLifecycleRegistryTest {
         assertEquals(1, callback.events.size());
     }
 
-    private static void callbackFailuresPropagateLikeNativeAndroid() {
+    private static void callbackFailuresPropagateLikeNativeAndroidScenario() {
         Application application = new Application();
         ActivityLifecycleRegistry registry = new ActivityLifecycleRegistry(application);
         registry.register(null, new Recorder() {

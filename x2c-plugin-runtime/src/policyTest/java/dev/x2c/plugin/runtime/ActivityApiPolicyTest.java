@@ -14,20 +14,23 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import org.junit.Test;
 
 /**
  * Keeps the compiler's plugin Activity proxy table in lockstep with the runtime and compileSdk.
  *
- * <p>Arguments: policy table, Activity API snapshot, and {@code true} to rewrite the snapshot from
- * the current android.jar after a compileSdk upgrade.</p>
+ * <p>System properties: {@code x2c.policyFile}, {@code x2c.snapshotFile}, and
+ * {@code x2c.updateActivityApi=true} to rewrite the snapshot from the current android.jar after a
+ * compileSdk upgrade.</p>
  */
 public final class ActivityApiPolicyTest {
     private static final List<String> failures = new ArrayList<String>();
 
-    public static void main(String[] args) throws Exception {
-        Path policyFile = Paths.get(args[0]);
-        Path snapshotFile = Paths.get(args[1]);
-        boolean update = args.length > 2 && Boolean.parseBoolean(args[2]);
+    @Test public void policyTableMatchesRuntimeAndCompileSdk() throws Exception {
+        failures.clear();
+        Path policyFile = Paths.get(System.getProperty("x2c.policyFile"));
+        Path snapshotFile = Paths.get(System.getProperty("x2c.snapshotFile"));
+        boolean update = Boolean.getBoolean("x2c.updateActivityApi");
         ClassLoader loader = ActivityApiPolicyTest.class.getClassLoader();
         Class<?> activity = Class.forName("android.app.Activity", false, loader);
         Class<?> pluginActivity = Class.forName(

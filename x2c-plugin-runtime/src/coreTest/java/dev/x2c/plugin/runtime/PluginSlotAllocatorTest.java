@@ -4,21 +4,42 @@ import dev.x2c.plugin.api.PluginLaunchMode;
 import dev.x2c.plugin.api.PluginWindowProfile;
 import java.util.HashMap;
 import java.util.Map;
+import org.junit.Test;
 
 public final class PluginSlotAllocatorTest {
-    public static void main(String[] args) {
-        allocationIsStableAndProfilesAndLaunchModesAreIndependent();
-        capacityIsEightPerModeAcrossTheProcess();
-        uninstallReleasesOnlyThatPluginsSlots();
-        recreatedContainerClaimsItsSlotAfterProcessDeath();
-        singleTaskOwnershipSurvivesProcessDeath();
-        releaseOnlyFreesTheCurrentOwner();
-        persistenceIgnoresInvalidAndConflictingEntries();
-        standardAndSingleTopAreNotPersisted();
-        System.out.println("PluginSlotAllocatorTest: passed");
+    @Test public void allocationIsStableAndProfilesAndLaunchModesAreIndependent() {
+        allocationIsStableAndProfilesAndLaunchModesAreIndependentScenario();
     }
 
-    private static void allocationIsStableAndProfilesAndLaunchModesAreIndependent() {
+    @Test public void capacityIsEightPerModeAcrossTheProcess() {
+        capacityIsEightPerModeAcrossTheProcessScenario();
+    }
+
+    @Test public void uninstallReleasesOnlyThatPluginsSlots() {
+        uninstallReleasesOnlyThatPluginsSlotsScenario();
+    }
+
+    @Test public void recreatedContainerClaimsItsSlotAfterProcessDeath() {
+        recreatedContainerClaimsItsSlotAfterProcessDeathScenario();
+    }
+
+    @Test public void singleTaskOwnershipSurvivesProcessDeath() {
+        singleTaskOwnershipSurvivesProcessDeathScenario();
+    }
+
+    @Test public void releaseOnlyFreesTheCurrentOwner() {
+        releaseOnlyFreesTheCurrentOwnerScenario();
+    }
+
+    @Test public void persistenceIgnoresInvalidAndConflictingEntries() {
+        persistenceIgnoresInvalidAndConflictingEntriesScenario();
+    }
+
+    @Test public void standardAndSingleTopAreNotPersisted() {
+        standardAndSingleTopAreNotPersistedScenario();
+    }
+
+    private static void allocationIsStableAndProfilesAndLaunchModesAreIndependentScenario() {
         PluginSlotAllocator allocator = new PluginSlotAllocator(8);
         assertEquals(0, allocator.allocate(
                 "one", "A", PluginWindowProfile.OPAQUE, PluginLaunchMode.STANDARD));
@@ -32,7 +53,7 @@ public final class PluginSlotAllocatorTest {
                 "one", "A", PluginWindowProfile.TRANSLUCENT, PluginLaunchMode.STANDARD));
     }
 
-    private static void capacityIsEightPerModeAcrossTheProcess() {
+    private static void capacityIsEightPerModeAcrossTheProcessScenario() {
         PluginSlotAllocator allocator = new PluginSlotAllocator(8);
         for (int index = 0; index < 8; index++) {
             assertEquals(index, allocator.allocate(
@@ -57,7 +78,7 @@ public final class PluginSlotAllocatorTest {
                 error.getMessage());
     }
 
-    private static void uninstallReleasesOnlyThatPluginsSlots() {
+    private static void uninstallReleasesOnlyThatPluginsSlotsScenario() {
         PluginSlotAllocator allocator = new PluginSlotAllocator(8);
         assertEquals(0, allocator.allocate(
                 "one", "A", PluginWindowProfile.OPAQUE, PluginLaunchMode.SINGLE_INSTANCE));
@@ -73,7 +94,7 @@ public final class PluginSlotAllocatorTest {
     private static final PluginWindowProfile OPAQUE = PluginWindowProfile.OPAQUE;
 
     /** Process 1: A=0, B=1. Process 2 recreates B (top) first; later launches must not reuse 1. */
-    private static void recreatedContainerClaimsItsSlotAfterProcessDeath() {
+    private static void recreatedContainerClaimsItsSlotAfterProcessDeathScenario() {
         PluginSlotAllocator before = new PluginSlotAllocator(8);
         assertEquals(0, before.allocate("p", "A", OPAQUE, PluginLaunchMode.SINGLE_TOP));
         assertEquals(1, before.allocate("p", "B", OPAQUE, PluginLaunchMode.SINGLE_TOP));
@@ -92,7 +113,7 @@ public final class PluginSlotAllocatorTest {
     }
 
     /** Dormant singleTask containers are never recreated before the next launch. */
-    private static void singleTaskOwnershipSurvivesProcessDeath() {
+    private static void singleTaskOwnershipSurvivesProcessDeathScenario() {
         MemoryStore disk = new MemoryStore();
         PluginSlotAllocator before = new PluginSlotAllocator(8);
         before.attachStore(disk);
@@ -108,7 +129,7 @@ public final class PluginSlotAllocatorTest {
         assertEquals(0, after.allocate("p", "A", OPAQUE, PluginLaunchMode.SINGLE_TASK));
     }
 
-    private static void releaseOnlyFreesTheCurrentOwner() {
+    private static void releaseOnlyFreesTheCurrentOwnerScenario() {
         MemoryStore disk = new MemoryStore();
         PluginSlotAllocator allocator = new PluginSlotAllocator(8);
         allocator.attachStore(disk);
@@ -122,7 +143,7 @@ public final class PluginSlotAllocatorTest {
         assertEquals(0, disk.values.size());
     }
 
-    private static void persistenceIgnoresInvalidAndConflictingEntries() {
+    private static void persistenceIgnoresInvalidAndConflictingEntriesScenario() {
         MemoryStore disk = new MemoryStore();
         disk.values.put("OPAQUE/SINGLE_TASK/3", "p/A");
         disk.values.put("OPAQUE/SINGLE_TASK/99", "p/B");
@@ -139,7 +160,7 @@ public final class PluginSlotAllocatorTest {
         assertEquals("p/Live", disk.values.get("OPAQUE/SINGLE_TASK/3"));
     }
 
-    private static void standardAndSingleTopAreNotPersisted() {
+    private static void standardAndSingleTopAreNotPersistedScenario() {
         MemoryStore disk = new MemoryStore();
         PluginSlotAllocator allocator = new PluginSlotAllocator(8);
         allocator.attachStore(disk);

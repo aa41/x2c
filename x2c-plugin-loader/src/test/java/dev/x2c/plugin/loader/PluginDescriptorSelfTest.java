@@ -6,6 +6,7 @@ import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.Signature;
 import java.util.Arrays;
+import org.junit.Test;
 
 public final class PluginDescriptorSelfTest {
     private static final String DIGEST =
@@ -13,7 +14,7 @@ public final class PluginDescriptorSelfTest {
     private static final String DEPENDENCY_DIGEST =
             "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
 
-    public static void main(String[] args) throws Exception {
+    @Test public void canonicalBytesRoundTripAndSignatureBindsMetadata() throws Exception {
         PluginDescriptor descriptor = new PluginDescriptor(
                 "dev.x2c.sample", 7L, "7.0.0", 1, DEPENDENCY_DIGEST, DIGEST);
         String expected = "x2c-plugin-v2\ndev.x2c.sample\n7\n7.0.0\n1\n"
@@ -48,7 +49,6 @@ public final class PluginDescriptorSelfTest {
         } catch (GeneralSecurityException expectedFailure) {
             // Expected: pluginId, version and digest are all publisher-authenticated.
         }
-        System.out.println("PluginDescriptorSelfTest: passed");
     }
     private static void require(boolean value, String message) {
         if (!value) throw new AssertionError(message);

@@ -10,6 +10,9 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
+import org.junit.AfterClass;
+import org.junit.BeforeClass;
+import org.junit.Test;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.MethodVisitor;
@@ -28,64 +31,93 @@ public final class DesugaringBoundaryVerifierSelfTest {
     private static File host;
     private static File platform;
 
-    public static void main(String[] args) throws Exception {
+    @BeforeClass public static void createHostAndPlatform() throws Exception {
         root = Files.createTempDirectory("x2c-desugar-");
-        try {
-            Map<String, byte[]> hostClasses = new LinkedHashMap<String, byte[]>();
-            // host.Callback { void run(); default void onError() {} static Callback none() }
-            hostClasses.put("host/Callback", hostInterface("host/Callback", null, true, true));
-            // host.Child extends Callback, no own defaults
-            hostClasses.put("host/Child", hostInterface("host/Child", "host/Callback", false, false));
-            // host.Plain { void run(); } has no defaults
-            hostClasses.put("host/Plain", hostInterface("host/Plain", null, false, false));
-            hostClasses.put("host/BaseImpl", concrete("host/BaseImpl", "java/lang/Object",
-                    new String[] {"host/Callback"}, true));
-            host = jar("host.jar", hostClasses);
-            platform = jar("android.jar", Collections.singletonMap("java/util/Comparator",
-                    platformInterface("java/util/Comparator")));
+        Map<String, byte[]> hostClasses = new LinkedHashMap<String, byte[]>();
+        // host.Callback { void run(); default void onError() {} static Callback none() }
+        hostClasses.put("host/Callback", hostInterface("host/Callback", null, true, true));
+        // host.Child extends Callback, no own defaults
+        hostClasses.put("host/Child", hostInterface("host/Child", "host/Callback", false, false));
+        // host.Plain { void run(); } has no defaults
+        hostClasses.put("host/Plain", hostInterface("host/Plain", null, false, false));
+        hostClasses.put("host/BaseImpl", concrete("host/BaseImpl", "java/lang/Object",
+                new String[] {"host/Callback"}, true));
+        host = jar("host.jar", hostClasses);
+        platform = jar("android.jar", Collections.singletonMap("java/util/Comparator",
+                platformInterface("java/util/Comparator")));
+    }
 
-            pass("explicit override", concrete("plugin/Explicit", "java/lang/Object",
-                    new String[] {"host/Callback"}, true));
-            pass("host superclass carries forwarders", concrete("plugin/FromHostBase",
-                    "host/BaseImpl", new String[0], false));
-            pass("platform interface defaults are not host-owned", concrete("plugin/Sorter",
-                    "java/lang/Object", new String[] {"java/util/Comparator"}, false));
-            pass("lambda for a host interface without defaults",
-                    lambdaUser("plugin/PlainLambda", "host/Plain"));
-            Map<String, byte[]> ownInterface = new LinkedHashMap<String, byte[]>();
-            ownInterface.put("plugin/Own", hostInterface("plugin/Own", "host/Callback", true, false));
-            ownInterface.put("plugin/UsesOwn", concrete("plugin/UsesOwn", "java/lang/Object",
-                    new String[] {"plugin/Own"}, false));
-            expect(ownInterface, null);
-
-            fail("inherited host default", concrete("plugin/Inherits", "java/lang/Object",
-                    new String[] {"host/Callback"}, false),
-                    "plugin.Inherits inherits default method onError()V from host interface "
-                            + "host.Callback");
-            fail("inherited through host sub-interface", concrete("plugin/ViaChild",
-                    "java/lang/Object", new String[] {"host/Child"}, false),
-                    "inherits default method onError()V from host interface host.Callback");
-            fail("lambda for host interface with defaults",
-                    lambdaUser("plugin/CallbackLambda", "host/Callback"),
-                    "creates a lambda/method reference for host interface host.Callback");
-            fail("static host interface method", caller("plugin/StaticCaller",
-                    Opcodes.INVOKESTATIC, "none", "()Lhost/Callback;"),
-                    "calls static method none()Lhost/Callback; of host interface host.Callback");
-            fail("explicit super default call", caller("plugin/SuperCaller",
-                    Opcodes.INVOKESPECIAL, "onError", "()V"),
-                    "host.Callback.super.onError()V");
-
-            Map<String, byte[]> abstractChain = new LinkedHashMap<String, byte[]>();
-            abstractChain.put("plugin/AbstractBase", abstractBase("plugin/AbstractBase"));
-            abstractChain.put("plugin/Leaf", concrete("plugin/Leaf", "plugin/AbstractBase",
-                    new String[0], false));
-            expect(abstractChain, "plugin.Leaf inherits default method onError()V");
-            System.out.println("DesugaringBoundaryVerifierSelfTest: passed");
-        } finally {
-            try (java.util.stream.Stream<Path> paths = Files.walk(root)) {
-                paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
-            }
+    @AfterClass public static void deleteFiles() throws Exception {
+        try (java.util.stream.Stream<Path> paths = Files.walk(root)) {
+            paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
         }
+    }
+
+    @Test public void allowsExplicitOverride() throws Exception {
+        pass("explicit override", concrete("plugin/Explicit", "java/lang/Object",
+                new String[] {"host/Callback"}, true));
+    }
+
+    @Test public void allowsHostSuperclassForwarders() throws Exception {
+        pass("host superclass carries forwarders", concrete("plugin/FromHostBase",
+                "host/BaseImpl", new String[0], false));
+    }
+
+    @Test public void ignoresPlatformInterfaces() throws Exception {
+        pass("platform interface defaults are not host-owned", concrete("plugin/Sorter",
+                "java/lang/Object", new String[] {"java/util/Comparator"}, false));
+    }
+
+    @Test public void allowsLambdaForHostInterfaceWithoutDefaults() throws Exception {
+        pass("lambda for a host interface without defaults",
+                lambdaUser("plugin/PlainLambda", "host/Plain"));
+    }
+
+    @Test public void allowsPluginOwnedInterfaceDefaults() throws Exception {
+        Map<String, byte[]> ownInterface = new LinkedHashMap<String, byte[]>();
+        ownInterface.put("plugin/Own", hostInterface("plugin/Own", "host/Callback", true, false));
+        ownInterface.put("plugin/UsesOwn", concrete("plugin/UsesOwn", "java/lang/Object",
+                new String[] {"plugin/Own"}, false));
+        expect(ownInterface, null);
+    }
+
+    @Test public void rejectsInheritedHostDefault() throws Exception {
+        fail("inherited host default", concrete("plugin/Inherits", "java/lang/Object",
+                new String[] {"host/Callback"}, false),
+                "plugin.Inherits inherits default method onError()V from host interface "
+                        + "host.Callback");
+    }
+
+    @Test public void rejectsDefaultInheritedThroughHostSubInterface() throws Exception {
+        fail("inherited through host sub-interface", concrete("plugin/ViaChild",
+                "java/lang/Object", new String[] {"host/Child"}, false),
+                "inherits default method onError()V from host interface host.Callback");
+    }
+
+    @Test public void rejectsLambdaForHostInterfaceWithDefaults() throws Exception {
+        fail("lambda for host interface with defaults",
+                lambdaUser("plugin/CallbackLambda", "host/Callback"),
+                "creates a lambda/method reference for host interface host.Callback");
+    }
+
+    @Test public void rejectsHostInterfaceStaticCall() throws Exception {
+        fail("static host interface method", caller("plugin/StaticCaller",
+                Opcodes.INVOKESTATIC, "none", "()Lhost/Callback;"),
+                "calls static method none()Lhost/Callback; of host interface host.Callback");
+    }
+
+    @Test public void rejectsExplicitSuperDefaultCall() throws Exception {
+        fail("explicit super default call", caller("plugin/SuperCaller",
+                Opcodes.INVOKESPECIAL, "onError", "()V"),
+                "host.Callback.super.onError()V");
+    }
+
+    @Test public void rejectsDefaultMissingBelowAbstractPluginBase() throws Exception {
+        Map<String, byte[]> abstractChain = new LinkedHashMap<String, byte[]>();
+        abstractChain.put("plugin/AbstractBase", abstractBase("plugin/AbstractBase"));
+        abstractChain.put("plugin/Leaf", concrete("plugin/Leaf", "plugin/AbstractBase",
+                new String[0], false));
+        expect(abstractChain, "plugin.Leaf inherits default method onError()V");
     }
 
     private static void pass(String label, byte[] pluginClass) throws Exception {

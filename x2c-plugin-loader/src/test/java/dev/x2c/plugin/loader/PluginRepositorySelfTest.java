@@ -21,6 +21,9 @@ import java.util.Random;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.AfterClass;
+import org.junit.BeforeClass;
+import org.junit.Test;
 
 /** End-to-end delivery tests against a local HTTP server; no Android runtime required. */
 public final class PluginRepositorySelfTest {
@@ -36,7 +39,9 @@ public final class PluginRepositorySelfTest {
     private static final AtomicInteger DROPS = new AtomicInteger();
     private static final List<X2cEvent> EVENTS = new CopyOnWriteArrayList<X2cEvent>();
 
-    public static void main(String[] args) throws Exception {
+    private static File root;
+
+    @BeforeClass public static void startServerAndKeys() throws Exception {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
         generator.initialize(2048);
         publisher = generator.generateKeyPair();
@@ -45,23 +50,53 @@ public final class PluginRepositorySelfTest {
         X2cMonitor.addListener(EVENTS::add);
         X2cMonitor.addListener(event -> { throw new IllegalStateException("listener bug"); });
         X2cMonitor.setAttributeProvider(() -> Collections.singletonMap("channel", "test"));
-        File root = Files.createTempDirectory("x2c-repository-").toFile();
-        try {
-            notConfiguredUntilServerAnswers(new File(root, "gate"));
-            downloadsVerifiesAndReusesInstalledPayload(new File(root, "fresh"));
-            resumesAfterDroppedConnection(new File(root, "resume"));
-            rejectsTamperedPayloadAfterRetries(new File(root, "tampered"));
-            enforcesTotalDeadline(new File(root, "timeout"));
-            rejectsBadMetadataBeforeDownloading(new File(root, "metadata"));
-            enforcesDiskQuota(new File(root, "quota"));
-            cleansUpAndStagesNewVersionWhileLoaded(new File(root, "upgrade"));
-            timeoutFallbackIsBoundToHostVersion(new File(root, "fallback"));
-            rejectsCleartextAndHttpErrors(new File(root, "policy"));
-            System.out.println("PluginRepositorySelfTest: passed");
-        } finally {
-            server.stop(0);
-            PluginStore.deleteRecursively(root);
-        }
+        root = Files.createTempDirectory("x2c-repository-").toFile();
+    }
+
+    @AfterClass public static void stopServer() {
+        server.stop(0);
+        PluginStore.deleteRecursively(root);
+        X2cMonitor.setAttributeProvider(null);
+    }
+
+    @Test public void notConfiguredUntilServerAnswers() throws Exception {
+        notConfiguredUntilServerAnswers(new File(root, "gate"));
+    }
+
+    @Test public void downloadsVerifiesAndReusesInstalledPayload() throws Exception {
+        downloadsVerifiesAndReusesInstalledPayload(new File(root, "fresh"));
+    }
+
+    @Test public void resumesAfterDroppedConnection() throws Exception {
+        resumesAfterDroppedConnection(new File(root, "resume"));
+    }
+
+    @Test public void rejectsTamperedPayloadAfterRetries() throws Exception {
+        rejectsTamperedPayloadAfterRetries(new File(root, "tampered"));
+    }
+
+    @Test public void enforcesTotalDeadline() throws Exception {
+        enforcesTotalDeadline(new File(root, "timeout"));
+    }
+
+    @Test public void rejectsBadMetadataBeforeDownloading() throws Exception {
+        rejectsBadMetadataBeforeDownloading(new File(root, "metadata"));
+    }
+
+    @Test public void enforcesDiskQuota() throws Exception {
+        enforcesDiskQuota(new File(root, "quota"));
+    }
+
+    @Test public void cleansUpAndStagesNewVersionWhileLoaded() throws Exception {
+        cleansUpAndStagesNewVersionWhileLoaded(new File(root, "upgrade"));
+    }
+
+    @Test public void timeoutFallbackIsBoundToHostVersion() throws Exception {
+        timeoutFallbackIsBoundToHostVersion(new File(root, "fallback"));
+    }
+
+    @Test public void rejectsCleartextAndHttpErrors() throws Exception {
+        rejectsCleartextAndHttpErrors(new File(root, "policy"));
     }
 
     private static void notConfiguredUntilServerAnswers(File root) throws Exception {
