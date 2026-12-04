@@ -112,7 +112,7 @@ Android/Java 平台包强制 parent-first，避免 singleton 与类型身份分�
 
 插件宿主在真实 `Application.onCreate` 或加固 SDK 确认环境就绪后调用
 `X2C.init(application, PluginHostConfig)`；它同时初始化基础 runtime 并一次性解析宿主拥有的
-Activity 主题表。组件 runtime ABI 6 的 Application、主题、Window Profile 与代码身份契约见
+Activity 主题表。组件 runtime ABI 7 的 Application、主题、Window Profile 与代码身份契约见
 [HOST_APPLICATION_CONTRACT](HOST_APPLICATION_CONTRACT.md)。插件安装器、generated `X2cModule`、Activity 和资源访问只验证宿主已经
 初始化，不再重复绑定 Context/ClassLoader。每个插件 module 的 Provider/Layout registry 在首次 load 时
 初始化一次，并缓存业务 anchor class 到 module 的映射；后续 `X2C.resources(Activity.class)` 不再执行
@@ -129,7 +129,8 @@ bootstrap 反射。
 
 ## 代理池与 launchMode
 
-宿主 Manifest 声明 64 个不可导出的真实 Activity：`OPAQUE` 与 `TRANSLUCENT` 两种 Profile，各自包含：
+宿主 Manifest 声明 128 个不可导出的真实 Activity，分为四组容器：`OPAQUE`、`TRANSLUCENT` 两种
+Profile，各有“默认”和“声明 configChanges”两组，每组包含：
 
 | launchMode | 容器数 |
 |---|---:|
@@ -137,6 +138,12 @@ bootstrap 反射。
 | `singleTop` | 8 |
 | `singleTask` | 8 |
 | `singleInstance` | 8 |
+
+配置变化：默认组容器不声明 `configChanges`，任何配置变化都由系统重建，与未声明的原生 Activity 一致。
+`@X2cPluginActivity(configChanges = {...})` 的 Activity 分配到声明了全部 `PluginConfigChange` 的容器组：
+容器用 `Configuration.diff` 计算变化项，全部在插件声明范围内时转发 `onConfigurationChanged`，页面不重建；
+出现未声明的变化时调用 `recreate()`，与原生对未声明变化的处理一致（隐藏的窗口/资源位不参与判断）。
+只提供 API 26 起可用的标志，避免较低 compileSdk 的宿主无法合并 Manifest；更新的配置项仍由系统重建。
 
 slot 对 `pluginId/activityClass` 稳定分配。容量是全进程每个 `Profile + launchMode` 8 个，不是每插件各
 8 个；同一组合下第 9 个
@@ -299,7 +306,7 @@ Play 的 Device and Network Abuse 政策通常禁止应用从 Google Play 之外
   deterministic JAR、遗漏 annotation、无法桥接的 final API 和 8-slot 上限 fail-closed；
 - runtime 单测：两种 Profile × 四种 mode 独立分配、同 key 稳定、全进程每个组合 8 个、uninstall 回收；
 - loader 自测：descriptor round-trip、RSA 验签、metadata 篡改拒绝；
-- fixture：两个物理 DEX JAR、两个 ClassLoader、两个 registry、Layout/资源/图片页和四大组件页、64 个 Manifest Activity 容器；
+- fixture：两个物理 DEX JAR、两个 ClassLoader、两个 registry、Layout/资源/图片页和四大组件页、128 个 Manifest Activity 容器；
 - ADB 导航测试：宿主/同插件/跨插件/宿主回跳、plugin Activity Result、四种 launchMode/new-intent；Layout 页
   同时验证公共插件 base 与业务类由不同 ClassLoader 持有；
 - `scripts/verify.sh`：JAR/DEX/Manifest/签名 envelope/宿主隔离/确定性检查；

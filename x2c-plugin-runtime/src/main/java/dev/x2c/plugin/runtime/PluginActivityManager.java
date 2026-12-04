@@ -66,13 +66,13 @@ public final class PluginActivityManager {
         Objects.requireNonNull(registry, "registry");
         PluginActivityInfo[] activities = Objects.requireNonNull(
                 registry.activities(), "Plugin Activity registry returned null activities");
-        if (activities.length > 64) {
+        if (activities.length > 128) {
             throw new IllegalStateException(
-                    "Plugin declares more than 64 Activities, exceeding the host container pool");
+                    "Plugin declares more than 128 Activities, exceeding the host container pool");
         }
         Set<String> names = new HashSet<String>();
-        int[][] profileLaunchModeCounts = new int[
-                PluginWindowProfile.values().length][PluginLaunchMode.values().length];
+        int[][] familyLaunchModeCounts = new int[
+                ContainerFamily.values().length][PluginLaunchMode.values().length];
         for (PluginActivityInfo activity : activities) {
             if (activity == null) {
                 throw new IllegalStateException("Plugin Activity registry contains null metadata");
@@ -80,12 +80,13 @@ public final class PluginActivityManager {
             String className = requireText(activity.className, "Activity className");
             Objects.requireNonNull(activity.launchMode, "Activity launchMode");
             Objects.requireNonNull(activity.windowProfile, "Activity windowProfile");
-            int launchModeCount = ++profileLaunchModeCounts[activity.windowProfile.ordinal()]
+            ContainerFamily family = family(activity);
+            int launchModeCount = ++familyLaunchModeCounts[family.ordinal()]
                     [activity.launchMode.ordinal()];
             if (launchModeCount > SLOTS_PER_LAUNCH_MODE) {
                 throw new IllegalStateException(
                         "Plugin declares more than " + SLOTS_PER_LAUNCH_MODE + ' '
-                                + activity.windowProfile + ' ' + activity.launchMode
+                                + family + ' ' + activity.launchMode
                                 + " Activities, exceeding the host container pool");
             }
             if (!activity.themeKey.isEmpty()) {
@@ -105,7 +106,8 @@ public final class PluginActivityManager {
             if (!className.equals(lookup.className)
                     || activity.launchMode != lookup.launchMode
                     || !activity.themeKey.equals(lookup.themeKey)
-                    || activity.windowProfile != lookup.windowProfile) {
+                    || activity.windowProfile != lookup.windowProfile
+                    || activity.configChanges != lookup.configChanges) {
                 throw new IllegalStateException(
                         "Plugin Activity registry returned inconsistent metadata for "
                                 + className);
@@ -202,6 +204,7 @@ public final class PluginActivityManager {
         }
         PluginActivity activity = (PluginActivity) raw;
         activity.attachPlugin(container, pluginId, target, pluginIntent);
+        container.setPluginConfigChanges(info.configChanges);
         claimContainer(container, pluginId, info);
         return activity;
     }
@@ -217,11 +220,11 @@ public final class PluginActivityManager {
         if (location == null
                 || location.mode == PluginLaunchMode.STANDARD
                 || location.mode != info.launchMode
-                || location.profile != info.windowProfile) {
+                || location.family != family(info)) {
             return;
         }
         ensureSlotStore(container);
-        SLOTS.claim(pluginId, info.className, location.profile, location.mode, location.slot);
+        SLOTS.claim(pluginId, info.className, location.family, location.mode, location.slot);
     }
 
     /** Called from a finishing container; only single-instance modes have exact ownership. */
@@ -234,7 +237,7 @@ public final class PluginActivityManager {
                 ? null : containerIntent.getStringExtra(EXTRA_TARGET_ACTIVITY);
         if (pluginId == null || target == null) return;
         ensureSlotStore(container);
-        SLOTS.release(pluginId, target, location.profile, location.mode, location.slot);
+        SLOTS.release(pluginId, target, location.family, location.mode, location.slot);
     }
 
     /** True when a reused container received an Intent for the delegate it already hosts. */
@@ -261,7 +264,7 @@ public final class PluginActivityManager {
         }
         ensureSlotStore(container);
         SLOTS.claim(current.getPluginId(), hosted.className,
-                location.profile, location.mode, location.slot);
+                location.family, location.mode, location.slot);
         Intent relaunch = containerIntent(
                 container, pluginId, target, requirePluginIntent(containerIntent));
         if (relaunch.getComponent() != null
@@ -327,7 +330,7 @@ public final class PluginActivityManager {
         PluginActivityInfo info = installed.requireInfo(
                 requireText(target, "activityClassName"));
         Class<? extends PluginContainerActivity> container = allocateContainer(
-                pluginId, target, info.windowProfile, info.launchMode);
+                pluginId, target, family(info), info.launchMode);
         Intent result = new Intent(context, container);
         result.setFlags(pluginIntent.getFlags());
         result.putExtra(EXTRA_PLUGIN_ID, pluginId);
@@ -368,10 +371,14 @@ public final class PluginActivityManager {
     private static Class<? extends PluginContainerActivity> allocateContainer(
             String pluginId,
             String target,
-            PluginWindowProfile profile,
+            ContainerFamily family,
             PluginLaunchMode mode) {
         return PluginContainerPool.container(
-                profile, mode, SLOTS.allocate(pluginId, target, profile, mode));
+                family, mode, SLOTS.allocate(pluginId, target, family, mode));
+    }
+
+    static ContainerFamily family(PluginActivityInfo info) {
+        return ContainerFamily.of(info.windowProfile, info.configChanges);
     }
 
     static boolean isTranslucent(PluginWindowProfile profile) {

@@ -58,7 +58,16 @@ val compileRuntimeCoreTest by tasks.registering(JavaCompile::class) {
             "../x2c-plugin-api/src/main/java/dev/x2c/plugin/api/PluginWindowProfile.java",
         ),
         layout.projectDirectory.file(
+            "../x2c-plugin-api/src/main/java/dev/x2c/plugin/api/PluginConfigChange.java",
+        ),
+        layout.projectDirectory.file(
             "src/main/java/dev/x2c/plugin/runtime/PluginSlotAllocator.java",
+        ),
+        layout.projectDirectory.file(
+            "src/main/java/dev/x2c/plugin/runtime/ContainerFamily.java",
+        ),
+        layout.projectDirectory.file(
+            "src/main/java/dev/x2c/plugin/runtime/ConfigChangePolicy.java",
         ),
         layout.projectDirectory.file(
             "src/coreTest/java/dev/x2c/plugin/runtime/PluginSlotAllocatorTest.java",

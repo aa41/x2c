@@ -130,10 +130,12 @@ reflection. AndroidX/AppCompat/FragmentActivity/Material component inheritance i
 
 State these during planning; they compile but behave differently from native Android:
 
-- Containers declare only `launchMode` and `theme`: no `configChanges`, `windowSoftInputMode`,
-  `taskAffinity`, `excludeFromRecents`. Rotation, night mode, font scale and locale changes always
-  recreate plugin Activities; `onConfigurationChanged` is not called for them. Persist state in
-  `onSaveInstanceState`; set soft-input mode and orientation at runtime.
+- Configuration changes recreate plugin Activities by default, like native Activities without
+  `android:configChanges`. Video, WebView and game screens declare
+  `@X2cPluginActivity(configChanges = {ORIENTATION, SCREEN_SIZE, ...})` to receive
+  `onConfigurationChanged` instead; undeclared changes still recreate. Other per-Activity manifest
+  attributes (`windowSoftInputMode`, `taskAffinity`, `excludeFromRecents`) cannot be declared; set
+  soft-input mode and orientation at runtime.
 - Policy: plugin pages must not call third-party SDKs (analytics, payment, login, share, push,
   ads). The host wraps each needed capability in its own interface that plugins call with
   `compileOnly`; the host implementation owns SDK initialization and Activity handling. A plugin

@@ -24,6 +24,9 @@ public abstract class PluginContainerActivity extends Activity
         implements X2cActivityLifecycle.ActivitySource {
     private static final String TAG = "X2cPluginContainer";
     private PluginActivity pluginActivity;
+    /** Delegate's declared PluginConfigChange mask; only used by config-handling containers. */
+    private int pluginConfigChanges;
+    private Configuration lastConfiguration;
     private boolean pluginThemeActive;
     private Resources.Theme bootstrapTheme;
 
@@ -50,6 +53,7 @@ public abstract class PluginContainerActivity extends Activity
             return;
         }
         pluginActivity = delegate;
+        lastConfiguration = new Configuration(getResources().getConfiguration());
         X2cActivityLifecycle.dispatchPluginActivityPreCreated(this, savedInstanceState);
         delegate.performCreate(pluginState(savedInstanceState));
     }
@@ -215,12 +219,35 @@ public abstract class PluginContainerActivity extends Activity
         }
     }
 
+    /**
+     * Config-handling containers declare every PluginConfigChange in the Manifest. A change the
+     * plugin Activity declared is forwarded to it; any other change recreates the Activity, just
+     * as the framework relaunches a native Activity that did not declare it.
+     */
     @Override public void onConfigurationChanged(Configuration newConfig) {
         if (pluginActivity == null) {
             super.onConfigurationChanged(newConfig);
-        } else {
-            pluginActivity.performConfigurationChanged(newConfig);
+            return;
         }
+        if (handlesConfigChanges()) {
+            int changes = lastConfiguration == null ? 0 : lastConfiguration.diff(newConfig);
+            lastConfiguration = new Configuration(newConfig);
+            if (ConfigChangePolicy.requiresRecreate(changes, pluginConfigChanges)) {
+                super.onConfigurationChanged(newConfig);
+                recreate();
+                return;
+            }
+        }
+        pluginActivity.performConfigurationChanged(newConfig);
+    }
+
+    final void setPluginConfigChanges(int configChanges) {
+        pluginConfigChanges = configChanges;
+    }
+
+    /** True for containers whose Manifest entry declares configChanges. */
+    boolean handlesConfigChanges() {
+        return false;
     }
 
     @Override public void onLowMemory() {
@@ -503,6 +530,26 @@ public abstract class PluginContainerActivity extends Activity
     final void superOnUserLeaveHint() { super.onUserLeaveHint(); }
 
     abstract boolean isTranslucentContainer();
+}
+
+abstract class OpaqueConfigPluginContainerActivity extends PluginContainerActivity {
+    @Override final boolean isTranslucentContainer() {
+        return false;
+    }
+
+    @Override final boolean handlesConfigChanges() {
+        return true;
+    }
+}
+
+abstract class TranslucentConfigPluginContainerActivity extends PluginContainerActivity {
+    @Override final boolean isTranslucentContainer() {
+        return true;
+    }
+
+    @Override final boolean handlesConfigChanges() {
+        return true;
+    }
 }
 
 abstract class OpaquePluginContainerActivity extends PluginContainerActivity {

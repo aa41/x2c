@@ -119,8 +119,8 @@ val componentShowcaseComponentReport = layout.projectDirectory.file(
 )
 // These versions are part of the signed plugin identity. Increase the matching value whenever
 // that payload changes; SignedPluginInstaller intentionally rejects version reuse with new bytes.
-val layoutShowcaseVersionCode = 28L
-val componentShowcaseVersionCode = 26L
+val layoutShowcaseVersionCode = 29L
+val componentShowcaseVersionCode = 27L
 
 android {
     namespace = "dev.x2c.fixture.consumer"
@@ -162,7 +162,7 @@ androidComponents {
             payloadDirectoryName.set("x2c-layout-showcase")
             pluginId.set("dev.x2c.fixture.layout-showcase")
             versionCode.set(layoutShowcaseVersionCode)
-            versionName.set("28.0.0-predictive-back")
+            versionName.set("29.0.0-config-changes")
             outputDirectory.set(layout.buildDirectory.dir(
                 "generated/x2cLayoutShowcaseAssets/${variant.name}",
             ))
@@ -180,7 +180,7 @@ androidComponents {
             payloadDirectoryName.set("x2c-component-showcase")
             pluginId.set("dev.x2c.fixture.component-showcase")
             versionCode.set(componentShowcaseVersionCode)
-            versionName.set("26.0.0-predictive-back")
+            versionName.set("27.0.0-config-changes")
             outputDirectory.set(layout.buildDirectory.dir(
                 "generated/x2cComponentShowcaseAssets/${variant.name}",
             ))

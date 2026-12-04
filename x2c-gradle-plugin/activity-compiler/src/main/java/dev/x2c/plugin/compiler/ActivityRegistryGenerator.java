@@ -142,12 +142,13 @@ final class ActivityRegistryGenerator {
                 WINDOW_PROFILE,
                 activity.windowProfile,
                 "L" + WINDOW_PROFILE + ";");
+        method.visitLdcInsn(Integer.valueOf(activity.configChangesMask));
         method.visitMethodInsn(
                 Opcodes.INVOKESPECIAL,
                 INFO,
                 "<init>",
                 "(Ljava/lang/String;L" + MODE + ";Ljava/lang/String;L"
-                        + WINDOW_PROFILE + ";)V",
+                        + WINDOW_PROFILE + ";I)V",
                 false);
     }
 

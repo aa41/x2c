@@ -22,4 +22,11 @@ public @interface X2cPluginActivity {
      * theme; the plugin never embeds or persists a host resource ID.
      */
     String themeKey() default "";
+
+    /**
+     * Configuration changes this Activity handles in {@code onConfigurationChanged} instead of
+     * being recreated, like {@code android:configChanges}. Typical for video, WebView and game
+     * screens: {@code {ORIENTATION, SCREEN_SIZE, SMALLEST_SCREEN_SIZE, SCREEN_LAYOUT}}.
+     */
+    PluginConfigChange[] configChanges() default {};
 }

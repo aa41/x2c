@@ -56,7 +56,7 @@ public final class ActivityJarTransformerSelfTest {
     }
 
     @Test public void runtimeAbiIsCurrent() {
-        require(ActivityJarTransformer.CURRENT_RUNTIME_ABI == 6,
+        require(ActivityJarTransformer.CURRENT_RUNTIME_ABI == 7,
                 "Activity runtime ABI must be bumped when the host/plugin bridge changes");
     }
 
@@ -142,6 +142,93 @@ public final class ActivityJarTransformerSelfTest {
 
     @Test public void enforcesActivityApiPolicy() throws Exception {
         verifyActivityApiPolicy(root);
+    }
+
+    @Test public void recordsConfigChangesAndCountsTheirContainersSeparately() throws Exception {
+        Path input = root.resolve("config-changes.jar");
+        try (JarOutputStream jar = new JarOutputStream(
+                new BufferedOutputStream(new FileOutputStream(input.toFile())))) {
+            for (int index = 0; index < 8; index++) {
+                add(jar, "sample/Plain" + index + ".class",
+                        configActivity("sample/Plain" + index));
+                add(jar, "sample/Video" + index + ".class", configActivity(
+                        "sample/Video" + index, "ORIENTATION", "SCREEN_SIZE"));
+            }
+        }
+        Path output = root.resolve("config-changes-output.jar");
+        ActivityTransformResult transformed = new ActivityJarTransformer().transform(
+                input.toFile(), output.toFile(), "sample.plugin");
+        TransformedActivity video = null;
+        for (TransformedActivity activity : transformed.activities) {
+            if (activity.className.equals("sample.Video0")) video = activity;
+        }
+        require(video != null && video.configChangesMask == 0x480
+                        && video.configChanges.equals(Arrays.asList("ORIENTATION", "SCREEN_SIZE")),
+                "configChanges must be recorded with ActivityInfo masks");
+        final boolean[] emitted = {false};
+        new org.objectweb.asm.ClassReader(readJar(output.toFile()).get(
+                "dev/x2c/generated/plugin/ComponentRegistry.class")).accept(
+                new org.objectweb.asm.ClassVisitor(Opcodes.ASM9) {
+                    @Override public MethodVisitor visitMethod(int access, String name,
+                            String descriptor, String signature, String[] exceptions) {
+                        return new MethodVisitor(Opcodes.ASM9) {
+                            @Override public void visitMethodInsn(int opcode, String owner,
+                                    String method, String desc, boolean isInterface) {
+                                if ("dev/x2c/plugin/api/PluginActivityInfo".equals(owner)
+                                        && desc.endsWith("PluginWindowProfile;I)V")) {
+                                    emitted[0] = true;
+                                }
+                            }
+                        };
+                    }
+                }, 0);
+        require(emitted[0], "Registry must construct PluginActivityInfo with the configChanges mask");
+
+        Path overflow = root.resolve("config-overflow.jar");
+        try (JarOutputStream jar = new JarOutputStream(
+                new BufferedOutputStream(new FileOutputStream(overflow.toFile())))) {
+            for (int index = 0; index < 9; index++) {
+                add(jar, "sample/Rotating" + index + ".class",
+                        configActivity("sample/Rotating" + index, "ORIENTATION"));
+            }
+        }
+        expectFailure(overflow, root.resolve("config-overflow-output.jar"),
+                "more than 8 OPAQUE_CONFIG STANDARD");
+
+        Path unknown = root.resolve("config-unknown.jar");
+        try (JarOutputStream jar = new JarOutputStream(
+                new BufferedOutputStream(new FileOutputStream(unknown.toFile())))) {
+            add(jar, "sample/Unknown.class", configActivity("sample/Unknown", "GRAMMATICAL_GENDER"));
+        }
+        expectFailure(unknown, root.resolve("config-unknown-output.jar"),
+                "Unknown @X2cPluginActivity configChanges value GRAMMATICAL_GENDER");
+    }
+
+    private static byte[] configActivity(String name, String... changes) {
+        ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
+                name, null, "android/app/Activity", null);
+        AnnotationVisitor annotation = writer.visitAnnotation(
+                "Ldev/x2c/plugin/api/X2cPluginActivity;", false);
+        if (changes.length > 0) {
+            AnnotationVisitor array = annotation.visitArray("configChanges");
+            for (String change : changes) {
+                array.visitEnum(null, "Ldev/x2c/plugin/api/PluginConfigChange;", change);
+            }
+            array.visitEnd();
+        }
+        annotation.visitEnd();
+        MethodVisitor constructor = writer.visitMethod(
+                Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        constructor.visitCode();
+        constructor.visitVarInsn(Opcodes.ALOAD, 0);
+        constructor.visitMethodInsn(
+                Opcodes.INVOKESPECIAL, "android/app/Activity", "<init>", "()V", false);
+        constructor.visitInsn(Opcodes.RETURN);
+        constructor.visitMaxs(0, 0);
+        constructor.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
     }
 
     @Test public void failsClosed() throws Exception {

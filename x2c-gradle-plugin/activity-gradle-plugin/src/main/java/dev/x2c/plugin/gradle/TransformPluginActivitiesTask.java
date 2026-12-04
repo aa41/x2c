@@ -146,7 +146,12 @@ public abstract class TransformPluginActivitiesTask extends DefaultTask {
                     .append("\", \"launchMode\": \"").append(activity.launchMode)
                     .append("\", \"themeKey\": \"").append(escape(activity.themeKey))
                     .append("\", \"windowProfile\": \"").append(activity.windowProfile)
-                    .append("\"}");
+                    .append("\", \"configChanges\": [");
+            for (int change = 0; change < activity.configChanges.size(); change++) {
+                if (change > 0) json.append(", ");
+                json.append('"').append(activity.configChanges.get(change)).append('"');
+            }
+            json.append("]}");
             if (index + 1 < result.activities.size()) json.append(',');
             json.append('\n');
         }

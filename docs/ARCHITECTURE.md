@@ -498,8 +498,9 @@ X2cResources resources = X2C.resources(PluginActivityClass.class);
 
 ### 7.3 Activity
 
-宿主 Manifest 为 `OPAQUE`、`TRANSLUCENT` 两种 Window Profile 分别预留四种 launchMode 各八个
-非导出容器，共 64 个。当前支持：
+宿主 Manifest 为 `OPAQUE`、`TRANSLUCENT` 两种 Window Profile，各分“默认”和“声明 configChanges”
+两组，每组四种 launchMode 各八个非导出容器，共 128 个。声明 `configChanges` 的插件 Activity 在
+配置变化时收到 `onConfigurationChanged` 而不重建，未声明的变化由容器 `recreate()`。当前支持：
 
 - standard、singleTop、singleTask、singleInstance；
 - 构造、attach、完整常用生命周期和 Window/content bridge；
@@ -781,7 +782,7 @@ JVM 单元测试统一为 JUnit 4（各模块 `test` 及 `lifecycleTest`、`runt
 - 载荷摘要校验移出主线程（在应用配置时完成并缓存校验结果），降低 `load()` 首次打开耗时；
 - 构建期检测需要 core library 脱糖的 API（`java.time` 等，minApi < 26）；
 - 宿主中转能力：为通知/Deep Link/`PendingIntent` 提供“等待配置与加载后再启动插件页”的标准 API；
-- 可选的声明 `configChanges` 的容器 Profile，让插件页面按需自行处理旋转等配置变化。
+- ~~可选的声明 `configChanges` 的容器 Profile~~：已实现（`@X2cPluginActivity(configChanges = ...)`）。
 
 ### P2：纵深防御与运维
 

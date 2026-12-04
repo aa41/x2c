@@ -2,7 +2,7 @@
 
 当前测试入口为一个 [三合一 Demo APK](docs/DEMO_SUITE.md)：全能力实验室、哔哩哔哩风格首页插件、普通 X2C API 工作台。构建任务：`:fixtures:consumer:assembleDebug`。
 
-Application 共享、宿主初始化、Activity 主题和 ClassLoader 身份约定见 [宿主 Application 契约](docs/HOST_APPLICATION_CONTRACT.md)。当前组件 runtime ABI 为 6，旧载荷需重新构建。
+Application 共享、宿主初始化、Activity 主题和 ClassLoader 身份约定见 [宿主 Application 契约](docs/HOST_APPLICATION_CONTRACT.md)。当前组件 runtime ABI 为 7，旧载荷需重新构建。
 
 将受控 Android library 的一部分 XML/resources 编译为 Java class，并输出可独立消费的 JAR。
 

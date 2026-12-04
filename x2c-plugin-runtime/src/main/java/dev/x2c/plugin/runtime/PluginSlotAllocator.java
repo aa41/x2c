@@ -1,7 +1,6 @@
 package dev.x2c.plugin.runtime;
 
 import dev.x2c.plugin.api.PluginLaunchMode;
-import dev.x2c.plugin.api.PluginWindowProfile;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -33,16 +32,16 @@ final class PluginSlotAllocator {
     }
 
     private final int capacity;
-    private final EnumMap<PluginWindowProfile,
+    private final EnumMap<ContainerFamily,
             EnumMap<PluginLaunchMode, Map<String, Integer>>> slots =
-            new EnumMap<PluginWindowProfile,
-                    EnumMap<PluginLaunchMode, Map<String, Integer>>>(PluginWindowProfile.class);
+            new EnumMap<ContainerFamily,
+                    EnumMap<PluginLaunchMode, Map<String, Integer>>>(ContainerFamily.class);
     private SlotStore store;
 
     PluginSlotAllocator(int capacity) {
         if (capacity <= 0) throw new IllegalArgumentException("capacity must be positive");
         this.capacity = capacity;
-        for (PluginWindowProfile profile : PluginWindowProfile.values()) {
+        for (ContainerFamily profile : ContainerFamily.values()) {
             EnumMap<PluginLaunchMode, Map<String, Integer>> profileSlots =
                     new EnumMap<PluginLaunchMode, Map<String, Integer>>(PluginLaunchMode.class);
             for (PluginLaunchMode mode : PluginLaunchMode.values()) {
@@ -73,7 +72,7 @@ final class PluginSlotAllocator {
     synchronized int allocate(
             String pluginId,
             String activityClass,
-            PluginWindowProfile profile,
+            ContainerFamily profile,
             PluginLaunchMode mode) {
         requireKey(pluginId, activityClass, profile, mode);
         Map<String, Integer> modeSlots = slots.get(profile).get(mode);
@@ -99,7 +98,7 @@ final class PluginSlotAllocator {
     synchronized void claim(
             String pluginId,
             String activityClass,
-            PluginWindowProfile profile,
+            ContainerFamily profile,
             PluginLaunchMode mode,
             int slot) {
         requireKey(pluginId, activityClass, profile, mode);
@@ -117,7 +116,7 @@ final class PluginSlotAllocator {
     synchronized void release(
             String pluginId,
             String activityClass,
-            PluginWindowProfile profile,
+            ContainerFamily profile,
             PluginLaunchMode mode,
             int slot) {
         requireKey(pluginId, activityClass, profile, mode);
@@ -131,7 +130,7 @@ final class PluginSlotAllocator {
     }
 
     /** Returns {@code pluginId/activityClass} assigned to the slot, or null. */
-    synchronized String owner(PluginWindowProfile profile, PluginLaunchMode mode, int slot) {
+    synchronized String owner(ContainerFamily profile, PluginLaunchMode mode, int slot) {
         for (Map.Entry<String, Integer> entry : slots.get(profile).get(mode).entrySet()) {
             if (entry.getValue().intValue() == slot) return entry.getKey();
         }
@@ -155,7 +154,7 @@ final class PluginSlotAllocator {
         return mode == PluginLaunchMode.SINGLE_TASK || mode == PluginLaunchMode.SINGLE_INSTANCE;
     }
 
-    static String encodeSlot(PluginWindowProfile profile, PluginLaunchMode mode, int slot) {
+    static String encodeSlot(ContainerFamily profile, PluginLaunchMode mode, int slot) {
         return profile.name() + '/' + mode.name() + '/' + slot;
     }
 
@@ -163,11 +162,11 @@ final class PluginSlotAllocator {
         if (encodedSlot == null || owner == null) return;
         String[] parts = encodedSlot.split("/", -1);
         if (parts.length != 3) return;
-        PluginWindowProfile profile;
+        ContainerFamily profile;
         PluginLaunchMode mode;
         int slot;
         try {
-            profile = PluginWindowProfile.valueOf(parts[0]);
+            profile = ContainerFamily.valueOf(parts[0]);
             mode = PluginLaunchMode.valueOf(parts[1]);
             slot = Integer.parseInt(parts[2]);
         } catch (IllegalArgumentException invalid) {
@@ -186,7 +185,7 @@ final class PluginSlotAllocator {
     private void persist() {
         if (store == null) return;
         Map<String, String> snapshot = new TreeMap<String, String>();
-        for (Map.Entry<PluginWindowProfile, EnumMap<PluginLaunchMode, Map<String, Integer>>>
+        for (Map.Entry<ContainerFamily, EnumMap<PluginLaunchMode, Map<String, Integer>>>
                 profileSlots : slots.entrySet()) {
             for (Map.Entry<PluginLaunchMode, Map<String, Integer>> modeSlots
                     : profileSlots.getValue().entrySet()) {
@@ -216,7 +215,7 @@ final class PluginSlotAllocator {
     private static void requireKey(
             String pluginId,
             String activityClass,
-            PluginWindowProfile profile,
+            ContainerFamily profile,
             PluginLaunchMode mode) {
         if (pluginId == null || activityClass == null || profile == null || mode == null) {
             throw new NullPointerException("slot key, windowProfile and launchMode must not be null");

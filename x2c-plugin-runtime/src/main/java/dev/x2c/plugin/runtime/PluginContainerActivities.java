@@ -1,6 +1,9 @@
 package dev.x2c.plugin.runtime;
 
-/** Manifest-visible container pool: two Window profiles, four launch modes, and eight slots. */
+/**
+ * Manifest-visible container pool: four families (Opaque/Translucent, each with and without
+ * declared configChanges), four launch modes, and eight slots per combination.
+ */
 public final class PluginContainerActivities {
     private PluginContainerActivities() {}
 
@@ -75,4 +78,76 @@ public final class PluginContainerActivities {
     public static final class TranslucentSingleInstance5 extends TranslucentPluginContainerActivity {}
     public static final class TranslucentSingleInstance6 extends TranslucentPluginContainerActivity {}
     public static final class TranslucentSingleInstance7 extends TranslucentPluginContainerActivity {}
+
+    public static final class ConfigStandard0 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigStandard1 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigStandard2 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigStandard3 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigStandard4 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigStandard5 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigStandard6 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigStandard7 extends OpaqueConfigPluginContainerActivity {}
+
+    public static final class ConfigSingleTop0 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleTop1 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleTop2 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleTop3 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleTop4 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleTop5 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleTop6 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleTop7 extends OpaqueConfigPluginContainerActivity {}
+
+    public static final class ConfigSingleTask0 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleTask1 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleTask2 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleTask3 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleTask4 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleTask5 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleTask6 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleTask7 extends OpaqueConfigPluginContainerActivity {}
+
+    public static final class ConfigSingleInstance0 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleInstance1 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleInstance2 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleInstance3 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleInstance4 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleInstance5 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleInstance6 extends OpaqueConfigPluginContainerActivity {}
+    public static final class ConfigSingleInstance7 extends OpaqueConfigPluginContainerActivity {}
+
+    public static final class TranslucentConfigStandard0 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigStandard1 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigStandard2 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigStandard3 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigStandard4 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigStandard5 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigStandard6 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigStandard7 extends TranslucentConfigPluginContainerActivity {}
+
+    public static final class TranslucentConfigSingleTop0 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleTop1 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleTop2 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleTop3 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleTop4 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleTop5 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleTop6 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleTop7 extends TranslucentConfigPluginContainerActivity {}
+
+    public static final class TranslucentConfigSingleTask0 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleTask1 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleTask2 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleTask3 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleTask4 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleTask5 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleTask6 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleTask7 extends TranslucentConfigPluginContainerActivity {}
+
+    public static final class TranslucentConfigSingleInstance0 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleInstance1 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleInstance2 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleInstance3 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleInstance4 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleInstance5 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleInstance6 extends TranslucentConfigPluginContainerActivity {}
+    public static final class TranslucentConfigSingleInstance7 extends TranslucentConfigPluginContainerActivity {}
 }

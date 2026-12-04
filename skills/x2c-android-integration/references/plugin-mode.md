@@ -183,7 +183,8 @@ a low-level API for hosts that manage delivery entirely themselves; it shares th
 
 ## Capacity and lifecycle boundaries
 
-- Activity containers: 8 slots for each `windowProfile + launchMode` pair, process-wide (64 fixed
+- Activity containers: 8 slots for each `windowProfile + launchMode` pair, process-wide, doubled by a
+  separate config-handling family for Activities that declare `configChanges` (128 fixed
   declarations total). `standard` can create multiple instances per assigned slot; distinct
   targets still consume assignment capacity.
 - Service containers: 8 process-wide.

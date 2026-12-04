@@ -3,7 +3,7 @@
 面向业务团队的分角色接入手册。架构与原理见 [ARCHITECTURE](ARCHITECTURE.md)；用 AI 助手接入时直接使用
 [AI 接入提示词](AI_PROMPTS.md)。
 
-> 适用版本：组件 runtime ABI 6，AGP 3.5.x–8.x（暂不支持 AGP 9），minSdk 21。
+> 适用版本：组件 runtime ABI 7，AGP 3.5.x–8.x（暂不支持 AGP 9），minSdk 21。
 
 ## 0. 先判断：能不能接、用哪种模式
 
@@ -22,7 +22,7 @@
 - native so、assets、Java resources。
 
 不支持的输入一律**构建失败**并给出原因，不会生成“能编过但运行错”的产物。构建期无法发现的限制
-（配置变化重建、多进程、库脱糖等）以及插件页面的使用规范（不直接调用三方 SDK、不作为冷启动入口）集中列在 [第 6 章](#6-已知限制与坑点)，接入前务必通读。
+（多进程、库脱糖等）以及插件页面的使用规范（不直接调用三方 SDK、不作为冷启动入口）集中列在 [第 6 章](#6-已知限制与坑点)，接入前务必通读。
 
 ## 1. 角色与流程
 
@@ -83,6 +83,17 @@ x2c {
         windowProfile = PluginWindowProfile.OPAQUE)      // OPAQUE（默认）或 TRANSLUCENT
 public final class CheckoutActivity extends BusinessBaseActivity { ... }
 
+// 视频、WebView、游戏等不希望旋转时重建的页面，像原生 android:configChanges 一样声明：
+@X2cPluginActivity(configChanges = {
+        PluginConfigChange.ORIENTATION, PluginConfigChange.SCREEN_SIZE,
+        PluginConfigChange.SMALLEST_SCREEN_SIZE, PluginConfigChange.SCREEN_LAYOUT})
+public final class PlayerActivity extends BusinessBaseActivity {
+    @Override public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // 页面不重建：在这里按新方向调整布局，播放、WebView 等状态保持不变
+    }
+}
+
 @X2cPluginService public final class SyncService extends Service { ... }
 @X2cPluginReceiver public final class RefreshReceiver extends BroadcastReceiver { ... }
 @X2cPluginProvider(authority = "com.example.checkout.data")
@@ -92,7 +103,11 @@ public final class CheckoutProvider extends ContentProvider { ... }
 - 入口类必须是 `public`、非抽象，且有 public 无参构造；同一插件内的中间父类不需要注解。
 - 宿主和插件共用的业务 BaseActivity：在 base 工程给根类加 `@X2cPluginBase`，插件以 `compileOnly`
   依赖该工程，构建时只复制被继承的那条父类链。未加注解的宿主 BaseActivity 不能当插件父类。
-- 容量：每种 `windowProfile + launchMode` 组合全进程 8 个不同 Activity；Service 全进程 8 个。
+- `configChanges`：声明的配置变化回调 `onConfigurationChanged`，页面不重建；未声明的变化仍然重建，
+  与原生语义一致。可选值与 `android:configChanges` 对应（API 26 起的标志）。不声明时与原生默认行为相同：
+  任何配置变化都会重建页面，状态需写进 `onSaveInstanceState`。
+- 容量：每种 `windowProfile + launchMode` 组合全进程 8 个不同 Activity；声明了 `configChanges` 的
+  Activity 使用另一组同样规模的容器，单独计数。Service 全进程 8 个。
 
 ### 2.3 资源与布局
 
@@ -118,7 +133,7 @@ Drawable icon = res.getDrawable(this, "host_only_icon"); // 插件未声明时�
 插件 Activity 实际运行在宿主的容器 Activity 里，Activity API 由一张代理表管理，表外 API **构建失败**：
 
 - **可以照常重写并调用 `super`**：生命周期、`onActivityResult`、权限回调、`onConfigurationChanged`
-  （注意：容器不声明 `configChanges`，旋转/深色模式/语言等标准配置变化会重建页面而不是回调它，见 6.1）、
+  （配置变化：未在注解中声明 `configChanges` 时页面会重建；声明后才回调，见 2.2）、
   `onBackPressed`、`finish()`、触摸/按键（`dispatchTouchEvent`、`onKeyDown/Up` 等）、
   `onAttachedToWindow`、多窗口/画中画变化、options/context menu 回调。
 - **可以直接调用**（在宿主容器上执行）：`getOnBackInvokedDispatcher`、
@@ -181,7 +196,7 @@ dependencies {
 }
 ```
 
-整个应用中这几个模块只能各有一份。`x2c-plugin-runtime` 自带 64 个容器 Activity 和 consumer
+整个应用中这几个模块只能各有一份。`x2c-plugin-runtime` 自带 128 个容器 Activity 和 consumer
 混淆规则，无需手写 Manifest。
 
 ### 3.2 Application 初始化
@@ -384,7 +399,7 @@ x2c-plugin-v2
 | `ClassNotFoundException` / `NoSuchMethodError`（插件运行中） | 宿主缺少插件依赖的类/方法，或被 R8 移除 | 补 keep；服务端版本区间排除不兼容宿主 |
 | 返回键直接退出插件页面 | Android 16 + targetSdk 36 不再回调 `onBackPressed()` | 按 2.4 注册 `OnBackInvokedCallback` |
 | 宿主资源找不到 | 资源被压缩删除或名称不符 | `tools:keep` 或静态引用；核对 `inferredHostResources` |
-| 旋转/切换深色模式后页面状态丢失 | 容器不声明 `configChanges`，页面被重建 | 状态写进 `onSaveInstanceState`（见 6.1） |
+| 旋转/切换深色模式后页面状态丢失 | 页面未声明对应的 `configChanges`，按原生默认行为被重建 | 在注解中声明 `configChanges` 自行处理（见 2.2），或把状态写进 `onSaveInstanceState` |
 | 从通知/Deep Link 打开插件页“闪一下就关闭” | 插件不作为冷启动入口（设计如此） | 入口指向宿主页面（见 6.1） |
 | 三方 SDK 报 `NameNotFoundException` 或识别不到 Activity | 插件页面直接调用了三方 SDK | 违反规范：改为调用宿主封装的接口（见 2.4） |
 | 插件内某个 SDK 显示“未初始化” | 插件打包了宿主已有的库，形成两份静态状态 | 移除插件中的该依赖，改为调用宿主封装接口（见 2.4、6.3） |
@@ -400,7 +415,7 @@ x2c-plugin-v2
 
 | 坑点 | 影响 | 建议 |
 |---|---|---|
-| 容器 Activity 不声明 `configChanges`、`windowSoftInputMode`、`taskAffinity`、`excludeFromRecents` 等 Manifest 属性 | 旋转、深色模式、字体缩放、语言切换都会**销毁并重建**插件页面，不能像原生那样声明 `configChanges` 自己处理；`onConfigurationChanged` 对这些变化不会被调用 | 所有页面状态（播放进度、输入内容、滚动位置）都写进 `onSaveInstanceState`；软键盘模式用 `getWindow().setSoftInputMode()`、方向用 `setRequestedOrientation()` 在运行时设置；需要独立任务栈/不进最近任务的页面留在宿主 |
+| 配置变化默认重建页面；`configChanges` 通过注解声明（见 2.2），但 `windowSoftInputMode`、`taskAffinity`、`excludeFromRecents` 等其他 Manifest 属性无法按页面声明 | 未声明的配置变化（旋转、深色模式、字体缩放、语言）会**重建**页面，与原生默认行为一致；软键盘模式等只能运行时设置 | 视频/WebView/游戏页声明 `configChanges`；其他页面把状态写进 `onSaveInstanceState`；软键盘用 `getWindow().setSoftInputMode()`、方向用 `setRequestedOrientation()`；需要独立任务栈/不进最近任务的页面留在宿主 |
 | 插件 Activity 的 `getComponentName()` 是插件类名，不在宿主 Manifest 中 | 依赖 `PackageManager.getActivityInfo()`、Activity meta-data 或 `instanceof AppCompatActivity/FragmentActivity` 的代码在插件页面上不成立 | 这正是**插件页面禁止直接调用三方 SDK**的原因（见 2.4）；能力由宿主封装接口提供 |
 | **设计如此**：插件不作为冷启动入口。通知、桌面小组件、Deep Link、`PendingIntent` 直接指向插件页面时，进程被杀后冷启动，服务端配置未返回、插件未加载 | 容器直接关闭（上报 `x2c.plugin.container.restore`） | 这些入口一律指向宿主页面，由宿主在插件可用后再跳转 |
 | 进程被杀后从最近任务恢复插件页面 | 同上，页面关闭并回到宿主，插件页面的保存状态不会恢复 | 关键流程（支付、表单）不要只依赖系统恢复；必要时由业务自行持久化草稿 |

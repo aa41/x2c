@@ -114,6 +114,6 @@ AndroidX/FragmentActivity、FragmentManager 或任意 SDK 的透明兼容。
 Application/ClassLoader 身份契约引入时组件 runtime ABI 提升为 2。receiver-aware final Activity API bridge
 和 `setFinishOnTouchOutside` 容器转发曾把协议提升为 3；宿主主题 key/metadata 契约进一步将当前 ABI
 提升为 4；双 Window Profile 容器与 metadata 契约提升为 5；Activity API 代理表（回调转发、容器重定向
-helper 与运行期守卫）将当前 ABI 提升为 6。ABI 1–5 载荷会被
+helper 与运行期守卫）提升为 6；`configChanges` 元数据与配置处理容器组将当前 ABI 提升为 7。ABI 1–6 载荷会被
 现有安装检查拒绝，需使用新编译插件重新构建，不应跳过 ABI 检查。仍需针对具体加固产品验证 DEX 加载、
 组件、资源重命名等策略，普通设备回归不是厂商兼容认证。

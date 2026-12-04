@@ -26,7 +26,7 @@ import org.objectweb.asm.Opcodes;
 /** Converts annotated Android components and emits one direct-constructor component factory. */
 public final class ActivityJarTransformer {
     /** Host/plugin bytecode protocol emitted by this compiler. */
-    public static final int CURRENT_RUNTIME_ABI = 6;
+    public static final int CURRENT_RUNTIME_ABI = 7;
 
     public static final String REGISTRY_CLASS_NAME =
             "dev.x2c.generated.plugin.ComponentRegistry";
@@ -122,7 +122,8 @@ public final class ActivityJarTransformer {
                 case ACTIVITY:
                     validateThemeKey(model);
                     activities.add(new TransformedActivity(
-                            model.name, model.launchMode, model.themeKey, model.windowProfile));
+                            model.name, model.launchMode, model.themeKey, model.windowProfile,
+                            model.configChanges));
                     break;
                 case SERVICE:
                     services.add(new TransformedComponent(model.name, null));
@@ -211,6 +212,18 @@ public final class ActivityJarTransformer {
                     @Override public void visitEnum(String name, String descriptor, String value) {
                         if ("launchMode".equals(name)) model.launchMode = value;
                         if ("windowProfile".equals(name)) model.windowProfile = value;
+                    }
+
+                    @Override public AnnotationVisitor visitArray(String name) {
+                        if (!"configChanges".equals(name)) return null;
+                        return new AnnotationVisitor(Opcodes.ASM9) {
+                            @Override public void visitEnum(
+                                    String ignored, String descriptor, String value) {
+                                if (!model.configChanges.contains(value)) {
+                                    model.configChanges.add(value);
+                                }
+                            }
+                        };
                     }
                 };
             }
@@ -375,12 +388,12 @@ public final class ActivityJarTransformer {
     private static void validateContainerCapacity(List<TransformedActivity> activities) {
         Map<String, Integer> counts = new TreeMap<String, Integer>();
         for (TransformedActivity activity : activities) {
-            String profileAndMode = activity.windowProfile + ':' + activity.launchMode;
+            String profileAndMode = activity.containerFamily() + ':' + activity.launchMode;
             Integer previous = counts.get(profileAndMode);
             int count = previous == null ? 1 : previous.intValue() + 1;
             if (count > 8) {
                 throw new IllegalStateException(
-                        "Plugin declares more than 8 " + activity.windowProfile + ' '
+                        "Plugin declares more than 8 " + activity.containerFamily() + ' '
                                 + activity.launchMode
                                 + " Activities, exceeding the host container pool");
             }
@@ -466,6 +479,7 @@ public final class ActivityJarTransformer {
         String launchMode = "STANDARD";
         String themeKey = "";
         String windowProfile = "OPAQUE";
+        final List<String> configChanges = new ArrayList<String>();
         String authority;
         ComponentKind kind;
         boolean publicNoArgConstructor;

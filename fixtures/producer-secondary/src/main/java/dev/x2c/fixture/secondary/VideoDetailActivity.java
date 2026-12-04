@@ -1,16 +1,26 @@
 package dev.x2c.fixture.secondary;
 
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.*;
+import dev.x2c.plugin.api.PluginConfigChange;
 import dev.x2c.plugin.api.X2cPluginActivity;
 import dev.x2c.plugin.base.BasePluginActivity;
 import dev.x2c.runtime.X2C;
 import dev.x2c.runtime.X2cResources;
 
-@X2cPluginActivity(themeKey = "video.home.light.v1")
+// Rotation is handled in place so playback is never interrupted by an Activity rebuild.
+@X2cPluginActivity(
+    themeKey = "video.home.light.v1",
+    configChanges = {
+      PluginConfigChange.ORIENTATION,
+      PluginConfigChange.SCREEN_SIZE,
+      PluginConfigChange.SMALLEST_SCREEN_SIZE,
+      PluginConfigChange.SCREEN_LAYOUT
+    })
 public final class VideoDetailActivity extends BasePluginActivity {
   private VideoView player;
   private LinearLayout body;
@@ -172,6 +182,14 @@ public final class VideoDetailActivity extends BasePluginActivity {
   protected void onSaveInstanceState(Bundle state) {
     state.putInt("position", player == null ? position : player.getCurrentPosition());
     super.onSaveInstanceState(state);
+  }
+
+  @Override
+  public void onConfigurationChanged(Configuration newConfig) {
+    super.onConfigurationChanged(newConfig);
+    boolean landscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE;
+    if (landscape && !full) enterFullscreen();
+    else if (!landscape && full) exitFullscreen();
   }
 
   private void enterFullscreen() {

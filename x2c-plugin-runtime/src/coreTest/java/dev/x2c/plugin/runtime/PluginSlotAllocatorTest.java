@@ -1,12 +1,43 @@
 package dev.x2c.plugin.runtime;
 
 import dev.x2c.plugin.api.PluginLaunchMode;
-import dev.x2c.plugin.api.PluginWindowProfile;
+import dev.x2c.plugin.api.PluginConfigChange;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.Test;
 
 public final class PluginSlotAllocatorTest {
+    @Test public void configHandlingFamiliesHaveTheirOwnSlots() {
+        PluginSlotAllocator allocator = new PluginSlotAllocator(8);
+        assertEquals(0, allocator.allocate(
+                "one", "A", ContainerFamily.OPAQUE, PluginLaunchMode.STANDARD));
+        assertEquals(0, allocator.allocate(
+                "one", "B", ContainerFamily.OPAQUE_CONFIG, PluginLaunchMode.STANDARD));
+        assertEquals(ContainerFamily.OPAQUE_CONFIG, ContainerFamily.of(
+                dev.x2c.plugin.api.PluginWindowProfile.OPAQUE, PluginConfigChange.ORIENTATION.mask));
+        assertEquals(ContainerFamily.TRANSLUCENT, ContainerFamily.of(
+                dev.x2c.plugin.api.PluginWindowProfile.TRANSLUCENT, 0));
+    }
+
+    @Test public void declaredChangesAreForwardedAndOthersRecreate() {
+        int rotation = PluginConfigChange.mask(PluginConfigChange.ORIENTATION,
+                PluginConfigChange.SCREEN_SIZE, PluginConfigChange.SMALLEST_SCREEN_SIZE,
+                PluginConfigChange.SCREEN_LAYOUT);
+        // Rotation diff as reported by Configuration.diff, including hidden window bits.
+        int rotationDiff = rotation | 0x20000000;
+        if (ConfigChangePolicy.requiresRecreate(rotationDiff, rotation)) {
+            throw new AssertionError("Declared rotation changes must be forwarded");
+        }
+        if (!ConfigChangePolicy.requiresRecreate(rotationDiff | PluginConfigChange.UI_MODE.mask,
+                rotation)) {
+            throw new AssertionError("An undeclared uiMode change must recreate");
+        }
+        if (ConfigChangePolicy.requiresRecreate(0x20000000, 0)) {
+            throw new AssertionError("Hidden-only bits never recreate");
+        }
+        assertEquals(0x40007FFF, PluginConfigChange.ALL_MASK);
+    }
+
     @Test public void allocationIsStableAndProfilesAndLaunchModesAreIndependent() {
         allocationIsStableAndProfilesAndLaunchModesAreIndependentScenario();
     }
@@ -42,15 +73,15 @@ public final class PluginSlotAllocatorTest {
     private static void allocationIsStableAndProfilesAndLaunchModesAreIndependentScenario() {
         PluginSlotAllocator allocator = new PluginSlotAllocator(8);
         assertEquals(0, allocator.allocate(
-                "one", "A", PluginWindowProfile.OPAQUE, PluginLaunchMode.STANDARD));
+                "one", "A", ContainerFamily.OPAQUE, PluginLaunchMode.STANDARD));
         assertEquals(0, allocator.allocate(
-                "one", "A", PluginWindowProfile.OPAQUE, PluginLaunchMode.STANDARD));
+                "one", "A", ContainerFamily.OPAQUE, PluginLaunchMode.STANDARD));
         assertEquals(1, allocator.allocate(
-                "two", "A", PluginWindowProfile.OPAQUE, PluginLaunchMode.STANDARD));
+                "two", "A", ContainerFamily.OPAQUE, PluginLaunchMode.STANDARD));
         assertEquals(0, allocator.allocate(
-                "one", "A", PluginWindowProfile.OPAQUE, PluginLaunchMode.SINGLE_TOP));
+                "one", "A", ContainerFamily.OPAQUE, PluginLaunchMode.SINGLE_TOP));
         assertEquals(0, allocator.allocate(
-                "one", "A", PluginWindowProfile.TRANSLUCENT, PluginLaunchMode.STANDARD));
+                "one", "A", ContainerFamily.TRANSLUCENT, PluginLaunchMode.STANDARD));
     }
 
     private static void capacityIsEightPerModeAcrossTheProcessScenario() {
@@ -59,7 +90,7 @@ public final class PluginSlotAllocatorTest {
             assertEquals(index, allocator.allocate(
                     "plugin-" + index,
                     "Activity",
-                    PluginWindowProfile.TRANSLUCENT,
+                    ContainerFamily.TRANSLUCENT,
                     PluginLaunchMode.SINGLE_TASK));
         }
         IllegalStateException error;
@@ -67,7 +98,7 @@ public final class PluginSlotAllocatorTest {
             allocator.allocate(
                     "overflow",
                     "Activity",
-                    PluginWindowProfile.TRANSLUCENT,
+                    ContainerFamily.TRANSLUCENT,
                     PluginLaunchMode.SINGLE_TASK);
             throw new AssertionError("Expected capacity failure");
         } catch (IllegalStateException expected) {
@@ -81,17 +112,17 @@ public final class PluginSlotAllocatorTest {
     private static void uninstallReleasesOnlyThatPluginsSlotsScenario() {
         PluginSlotAllocator allocator = new PluginSlotAllocator(8);
         assertEquals(0, allocator.allocate(
-                "one", "A", PluginWindowProfile.OPAQUE, PluginLaunchMode.SINGLE_INSTANCE));
+                "one", "A", ContainerFamily.OPAQUE, PluginLaunchMode.SINGLE_INSTANCE));
         assertEquals(1, allocator.allocate(
-                "two", "A", PluginWindowProfile.OPAQUE, PluginLaunchMode.SINGLE_INSTANCE));
+                "two", "A", ContainerFamily.OPAQUE, PluginLaunchMode.SINGLE_INSTANCE));
         allocator.removePlugin("one");
         assertEquals(0, allocator.allocate(
-                "three", "A", PluginWindowProfile.OPAQUE, PluginLaunchMode.SINGLE_INSTANCE));
+                "three", "A", ContainerFamily.OPAQUE, PluginLaunchMode.SINGLE_INSTANCE));
         assertEquals(1, allocator.allocate(
-                "two", "A", PluginWindowProfile.OPAQUE, PluginLaunchMode.SINGLE_INSTANCE));
+                "two", "A", ContainerFamily.OPAQUE, PluginLaunchMode.SINGLE_INSTANCE));
     }
 
-    private static final PluginWindowProfile OPAQUE = PluginWindowProfile.OPAQUE;
+    private static final ContainerFamily OPAQUE = ContainerFamily.OPAQUE;
 
     /** Process 1: A=0, B=1. Process 2 recreates B (top) first; later launches must not reuse 1. */
     private static void recreatedContainerClaimsItsSlotAfterProcessDeathScenario() {
@@ -193,6 +224,12 @@ public final class PluginSlotAllocatorTest {
     }
 
     private static void assertEquals(int expected, int actual) {
+        if (expected != actual) {
+            throw new AssertionError("Expected " + expected + " but was " + actual);
+        }
+    }
+
+    private static void assertEquals(Enum<?> expected, Enum<?> actual) {
         if (expected != actual) {
             throw new AssertionError("Expected " + expected + " but was " + actual);
         }
