@@ -22,7 +22,7 @@
 - native so、assets、Java resources。
 
 不支持的输入一律**构建失败**并给出原因，不会生成“能编过但运行错”的产物。构建期无法发现的限制
-（配置变化重建、通知冷启动、多进程、库脱糖等）集中列在 [第 6 章](#6-已知限制与坑点)，接入前务必通读。
+（配置变化重建、多进程、库脱糖等）以及插件页面的使用规范（不直接调用三方 SDK、不作为冷启动入口）集中列在 [第 6 章](#6-已知限制与坑点)，接入前务必通读。
 
 ## 1. 角色与流程
 
@@ -127,8 +127,10 @@ Drawable icon = res.getDrawable(this, "host_only_icon"); // 插件未声明时�
 - **不支持**：`registerActivityLifecycleCallbacks`（改用 `X2C.registerActivityLifecycleCallbacks`）、
   `getCallingActivity`、基于 Manifest parent 的向上导航、`startActivityIfNeeded`、framework
   Fragment/Loader、`getLastNonConfigurationInstance`。
-- 确实需要真实 Activity 的地方（大多数三方 SDK、`Dialog` 以外的窗口令牌场景），传
-  `getContainerActivity()`，不要传 `this`。
+- **插件页面禁止直接调用三方 SDK**（统计、支付、登录、分享、推送、广告等）。需要的能力由宿主封装成
+  接口类（插件以 `compileOnly` 调用），SDK 的初始化、Activity 传递和生命周期都在宿主实现内部处理。
+  三方 SDK 普遍依赖真实 Activity 身份、Manifest 声明或 AndroidX，插件页面无法保证这些前提。
+- 插件自己的代码确实需要在宿主容器上执行某个 Activity API 时，显式写 `getContainerActivity().xxx()`。
 - **返回键（重要）**：targetSdk 36 的应用在 Android 16+ 上不再收到 `onBackPressed()`。页面内有可回退
   状态（详情、全屏、弹层）时，在该状态期间通过 `getOnBackInvokedDispatcher()` 注册
   `OnBackInvokedCallback`，退出状态时注销，同时保留 `onBackPressed()` 兼容旧系统。参考 fixture 中的
@@ -159,7 +161,7 @@ Drawable icon = res.getDrawable(this, "host_only_icon"); // 插件未声明时�
 - [ ] 业务代码无 `R.`、`TypedArray`、`getIdentifier`，全部走 `X2cResources`
 - [ ] 入口组件均有注解；`themeKey` 已告知宿主
 - [ ] 页面内返回逻辑已适配 Android 16（`OnBackInvokedCallback`）
-- [ ] 传给三方 SDK 的是 `getContainerActivity()`
+- [ ] 插件代码不直接调用三方 SDK，统一经宿主封装的接口
 - [ ] `x2cBuildRelease` 通过，`activities.json` 中组件、ABI、themeKey、windowProfile 正确
 - [ ] 把 `inferredHostResources` 和插件调用的宿主类清单交给宿主（用于资源保留和混淆 keep）
 
@@ -383,9 +385,9 @@ x2c-plugin-v2
 | 返回键直接退出插件页面 | Android 16 + targetSdk 36 不再回调 `onBackPressed()` | 按 2.4 注册 `OnBackInvokedCallback` |
 | 宿主资源找不到 | 资源被压缩删除或名称不符 | `tools:keep` 或静态引用；核对 `inferredHostResources` |
 | 旋转/切换深色模式后页面状态丢失 | 容器不声明 `configChanges`，页面被重建 | 状态写进 `onSaveInstanceState`（见 6.1） |
-| 从通知/Deep Link 打开插件页“闪一下就关闭” | 冷启动时插件尚未加载 | 入口改为宿主中转页（见 6.1） |
-| 三方 SDK 报 `NameNotFoundException` 或识别不到 Activity | 插件 Activity 不在 Manifest 中 | 传 `getContainerActivity()`（见 6.1） |
-| 插件内某个 SDK 显示“未初始化” | 插件打包了宿主已有的库，形成两份静态状态 | 共享 SDK 改为插件 `compileOnly`、宿主提供（见 6.3） |
+| 从通知/Deep Link 打开插件页“闪一下就关闭” | 插件不作为冷启动入口（设计如此） | 入口指向宿主页面（见 6.1） |
+| 三方 SDK 报 `NameNotFoundException` 或识别不到 Activity | 插件页面直接调用了三方 SDK | 违反规范：改为调用宿主封装的接口（见 2.4） |
+| 插件内某个 SDK 显示“未初始化” | 插件打包了宿主已有的库，形成两份静态状态 | 移除插件中的该依赖，改为调用宿主封装接口（见 2.4、6.3） |
 | Android 8.0 以下 `NoClassDefFoundError: java.time...` | 插件未做库脱糖 | 避免相关 API（见 6.3） |
 
 更多见 AI Skill 的 `references/troubleshooting.md`。
@@ -399,8 +401,8 @@ x2c-plugin-v2
 | 坑点 | 影响 | 建议 |
 |---|---|---|
 | 容器 Activity 不声明 `configChanges`、`windowSoftInputMode`、`taskAffinity`、`excludeFromRecents` 等 Manifest 属性 | 旋转、深色模式、字体缩放、语言切换都会**销毁并重建**插件页面，不能像原生那样声明 `configChanges` 自己处理；`onConfigurationChanged` 对这些变化不会被调用 | 所有页面状态（播放进度、输入内容、滚动位置）都写进 `onSaveInstanceState`；软键盘模式用 `getWindow().setSoftInputMode()`、方向用 `setRequestedOrientation()` 在运行时设置；需要独立任务栈/不进最近任务的页面留在宿主 |
-| 插件 Activity 的 `getComponentName()` 是插件类名，不在宿主 Manifest 中 | 三方 SDK 用它查 `PackageManager.getActivityInfo()`、读 meta-data 或主题时抛 `NameNotFoundException`；`instanceof AppCompatActivity/FragmentActivity`、按类名做白名单的 SDK 也会失效 | 给三方 SDK 传 `getContainerActivity()`；依赖 AppCompat/Fragment 身份的 SDK 页面留在宿主 |
-| 通知、桌面小组件、Deep Link、`PendingIntent` 直接指向插件页面 | 进程被杀后从这些入口冷启动时，服务端配置还没返回、插件尚未加载，容器会直接关闭（上报 `x2c.plugin.container.restore`），用户看到“闪一下就没了” | 这些入口统一指向**宿主中转页**：等配置返回、`load()` 成功后再 `PluginActivityManager.startActivity`，失败时展示宿主兜底页 |
+| 插件 Activity 的 `getComponentName()` 是插件类名，不在宿主 Manifest 中 | 依赖 `PackageManager.getActivityInfo()`、Activity meta-data 或 `instanceof AppCompatActivity/FragmentActivity` 的代码在插件页面上不成立 | 这正是**插件页面禁止直接调用三方 SDK**的原因（见 2.4）；能力由宿主封装接口提供 |
+| **设计如此**：插件不作为冷启动入口。通知、桌面小组件、Deep Link、`PendingIntent` 直接指向插件页面时，进程被杀后冷启动，服务端配置未返回、插件未加载 | 容器直接关闭（上报 `x2c.plugin.container.restore`） | 这些入口一律指向宿主页面，由宿主在插件可用后再跳转 |
 | 进程被杀后从最近任务恢复插件页面 | 同上，页面关闭并回到宿主，插件页面的保存状态不会恢复 | 关键流程（支付、表单）不要只依赖系统恢复；必要时由业务自行持久化草稿 |
 | 容量：每种 `windowProfile + launchMode` 全进程 8 个不同 Activity，Service 全进程 8 个 | 超出时构建期失败（单插件）或运行期启动失败（多插件合计） | 规划插件页面数量，跨插件合计也要统计 |
 | Service 不支持 sticky、进程死亡后不自动重启；Receiver 只支持显式、非导出路由；Provider 仅同进程 | 依赖 `START_STICKY`、开机广播、跨应用 Provider 的功能无法放进插件 | 这些能力放在宿主，通过宿主接口供插件调用 |
@@ -419,7 +421,7 @@ x2c-plugin-v2
 
 | 坑点 | 影响 | 建议 |
 |---|---|---|
-| 插件类优先加载：插件里打包了与宿主同名的类，以插件的为准 | 同一个库在宿主和插件各有一份时，单例、静态状态、SDK 初始化分裂成两份（例如统计 SDK 在插件里“未初始化”） | 宿主与插件共享的 SDK 一律由宿主提供，插件 `compileOnly`；只有插件私有的库才打进插件 |
+| 插件类优先加载：插件里打包了与宿主同名的类，以插件的为准 | 同一个库在宿主和插件各有一份时，单例、静态状态分裂成两份 | 插件不打包三方 SDK（规范禁止直接调用）；宿主业务库一律 `compileOnly`；只有插件私有的纯工具库才打进插件 |
 | Kotlin 标准库、协程等 | 同上：要么由宿主提供（插件 `compileOnly` + 宿主 keep），要么插件私有打包（体积变大、身份独立） | 与宿主团队约定 Kotlin 版本；开启 `-Xjvm-default` 后接口 default 方法同样受脱糖边界检查 |
 | 宿主开启 coreLibraryDesugaring 时，插件 D8 **不做库脱糖** | 插件调用 `java.time`、部分 `java.util.stream` 等 API 时，在 Android 8.0 以下设备运行期崩溃；**目前构建期不会报错** | 插件避免这些 API，或只在 API 26+ 分支中使用 |
 | 宿主 R8 看不到插件的调用 | 插件依赖的宿主类/方法/资源被裁剪后运行期才报 `NoSuchMethodError` 等 | 按 3.5 补 keep，并用开启混淆的 release 包实测 |

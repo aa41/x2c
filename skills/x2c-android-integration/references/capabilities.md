@@ -134,12 +134,14 @@ State these during planning; they compile but behave differently from native And
   `taskAffinity`, `excludeFromRecents`. Rotation, night mode, font scale and locale changes always
   recreate plugin Activities; `onConfigurationChanged` is not called for them. Persist state in
   `onSaveInstanceState`; set soft-input mode and orientation at runtime.
-- A plugin Activity's `getComponentName()` is not a manifest component, so `PackageManager`
-  lookups fail and `instanceof AppCompatActivity/FragmentActivity` checks fail. Third-party SDKs get
-  `getContainerActivity()`.
-- Notifications, widgets, deep links and `PendingIntent`s that target plugin pages finish
-  immediately on a cold start before the configuration result and `load()`. Route them through a
-  host trampoline that waits for loading. Recents restore after process death also returns to host
+- Policy: plugin pages must not call third-party SDKs (analytics, payment, login, share, push,
+  ads). The host wraps each needed capability in its own interface that plugins call with
+  `compileOnly`; the host implementation owns SDK initialization and Activity handling. A plugin
+  Activity's `getComponentName()` is not a manifest component and it is not an
+  AppCompat/FragmentActivity, so SDK assumptions do not hold there.
+- By design plugins are not cold-start entry points: notifications, widgets, deep links and
+  `PendingIntent`s target host pages, which route into plugins once they are loaded. A plugin
+  container restored before loading finishes; Recents restore after process death returns to host
   UI without the plugin's saved state.
 - Plugin-first class loading: a library packaged in both host and plugin yields two copies with
   separate static state (SDK singletons look "uninitialized"). Shared SDKs and usually Kotlin stdlib

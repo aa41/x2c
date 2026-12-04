@@ -58,8 +58,8 @@ python3 <x2c 仓库>/scripts/install-x2c-skill.py \
 要求：
 1. 先运行 preflight，给出模块结构、依赖归属（X2C 运行时一律 compileOnly）和组件注解方案，等我确认。
 2. 资源全部通过 X2cResources；不使用 R；插件 Manifest 为空。
-3. 页面内返回逻辑同时实现 onBackPressed 和 OnBackInvokedCallback（Android 16）；传给三方 SDK 的
-   Activity 用 getContainerActivity()。
+3. 页面内返回逻辑同时实现 onBackPressed 和 OnBackInvokedCallback（Android 16）；插件代码不得直接
+   调用三方 SDK，需要的能力列为宿主封装接口清单交给宿主实现。
 4. 用 x2cBuildRelease（-Px2c.pluginMode=true -Px2c.enable=true）构建，运行 postcheck，汇报
    activities.json 中的组件、themeKey、windowProfile、runtimeAbiVersion 和 inferredHostResources。
 5. 列出宿主需要配合的事项：主题表条目、需要 keep 的宿主类/资源。
@@ -73,10 +73,12 @@ python3 <x2c 仓库>/scripts/install-x2c-skill.py \
 要求：
 1. 只读分析每个页面：父类链（是否需要 @X2cPluginBase）、使用的 Activity API 是否在代理表内、
    资源与布局是否在支持范围、依赖的宿主类、与宿主其他页面的跳转关系。给出迁移方案后等我确认。
-2. 迁移时保持业务行为不变：R 访问改为 X2cResources，跳转改为同插件显式 Intent 或
+2. 页面中直接调用的三方 SDK（统计、支付、登录、分享等）列出来，改为调用宿主封装接口，并给出接口
+   定义草案；通知/Deep Link 等冷启动入口保持指向宿主页面。
+3. 迁移时保持业务行为不变：R 访问改为 X2cResources，跳转改为同插件显式 Intent 或
    PluginActivityManager（跨插件/回宿主），返回与 finish 动画按 Android 16 规则处理。
-3. 遇到构建失败（代理表、资源、依赖闭包）按报错给出的替代方案修改，不要用反射绕过。
-4. 构建并运行 postcheck；列出迁移前后行为差异、宿主需要 keep 的类和资源、未验证项。
+4. 遇到构建失败（代理表、资源、依赖闭包）按报错给出的替代方案修改，不要用反射绕过。
+5. 构建并运行 postcheck；列出迁移前后行为差异、宿主需要 keep 的类和资源、未验证项。
 ```
 
 ## 4. 宿主接入

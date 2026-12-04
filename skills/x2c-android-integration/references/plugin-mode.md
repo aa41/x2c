@@ -79,8 +79,8 @@ Activity. Every `android.app.Activity` API is classified by the compiler's proxy
 Calls through a plugin-typed receiver or `super` fail the build when unsupported. Calls through an
 `android.app.Activity`-typed parameter in helpers get a runtime guard that throws
 `UnsupportedOperationException` for a plugin delegate. When running an API on the host container is
-genuinely correct, call `getContainerActivity().api(...)` explicitly. Pass `getContainerActivity()`,
-not the delegate, to third-party SDKs that need the real framework Activity.
+genuinely correct, call `getContainerActivity().api(...)` explicitly. Plugin code must not call
+third-party SDKs directly; list the needed capabilities as host-provided interfaces instead.
 
 Back handling: apps targeting Android 16 do not receive `onBackPressed()` or `KEYCODE_BACK` on
 Android 16+ devices (native Activities included). Screens with internal back state must register an
@@ -171,9 +171,8 @@ if (X2cPluginManager.get().isLoadable("com.example.feature")) {
 ```
 
 Initialize the manager and apply configuration in the main process only (the store has no
-cross-process lock). Point notifications, widgets, deep links and `PendingIntent`s at a host
-trampoline Activity that waits for the configuration result and `load()` before starting the plugin
-page; targeting a plugin page directly finishes on a cold start.
+cross-process lock). Plugins are not cold-start entry points by design: notifications, widgets,
+deep links and `PendingIntent`s target host pages that route into plugins after loading.
 
 Keep plugin entrances disabled until the configuration result makes them loadable. A
 framework-restored plugin container whose plugin is not loaded yet finishes itself; route the user
