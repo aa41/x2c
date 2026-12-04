@@ -18,7 +18,11 @@ Supported generated data:
   child is synchronously representable;
 - plugin bitmap metadata through immutable CDN locks; normal-mode local bitmap resources.
 
-Plugin mode intentionally rejects plugin-owned qualifiers, theme/style/styleable, vector, ripple, nine-patch,
+Plugin mode supports view `style="@style/..."` and `android:textAppearance="@style/..."` (inlined at build
+time from plugin styles with `android:` items only; explicit > style > textAppearance), framework theme
+attributes `?android:attr/...` (resolved from the Context theme at runtime, failing if undefined) and
+`<ripple>` drawables. It intentionally rejects plugin-owned qualifiers, Activity themes,
+styleable/custom `?attr/`, styles extending framework/AppCompat/host styles, vector, nine-patch,
 animated drawable, Data/View Binding, `<merge>`, resource overlay, raw/XML resources, public
 Android `R`, and arbitrary dynamic resource APIs. Normal mode with native resources may use normal
 Android capabilities when `x2cEnable=false`; do not claim the XML-to-Java compiler implemented them.

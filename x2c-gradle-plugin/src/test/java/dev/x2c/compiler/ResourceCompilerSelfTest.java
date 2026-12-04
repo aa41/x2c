@@ -1691,7 +1691,207 @@ public final class ResourceCompilerSelfTest {
         """);
     assertContains(
         expectFailure(() -> compile(themeRes, null)).getMessage(),
-        "Theme attribute references are not supported");
+        "custom theme attribute references need a resource table");
+  }
+
+  @Test
+  public void inlinesPluginStylesWithAndroidPrecedence() throws Exception {
+    Path res = temporaryDirectory.resolve("res");
+    write(
+        res.resolve("values/styles.xml"),
+        """
+        <resources>
+            <style name="Base">
+                <item name="android:textColor">#ff111111</item>
+                <item name="android:textSize">14sp</item>
+                <item name="android:padding">4dp</item>
+            </style>
+            <style name="Base.Title">
+                <item name="android:textSize">20sp</item>
+                <item name="android:layout_width">match_parent</item>
+            </style>
+            <style name="Appearance" parent="">
+                <item name="android:textColor">#ff222222</item>
+                <item name="android:textStyle">bold</item>
+            </style>
+        </resources>
+        """);
+    write(
+        res.resolve("layout/content.xml"),
+        """
+        <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+            <TextView
+                style="@style/Base.Title"
+                android:textAppearance="@style/Appearance"
+                android:layout_height="wrap_content"
+                android:padding="8dp"
+                android:text="Title" />
+        </LinearLayout>
+        """);
+
+    compile(res, null);
+
+    String layouts =
+        Files.readString(temporaryDirectory.resolve("generated/sample/generated/X2cLayouts.java"));
+    assertContains(layouts, "TypedValue.COMPLEX_UNIT_SP, 20.0f");
+    assertNotContains(layouts, "14.0f");
+    assertContains(layouts, "0xFF111111");
+    assertNotContains(layouts, "0xFF222222");
+    assertContains(layouts, "Typeface.BOLD");
+    assertContains(layouts, "8.0f");
+    assertNotContains(layouts, "4.0f");
+    assertGeneratedSourcesCompile();
+  }
+
+  @Test
+  public void rejectsStylesThatCannotBeInlined() throws Exception {
+    String[][] cases = {
+        {"<style name=\"A\" parent=\"@android:style/Widget.TextView\" />",
+            "extends framework style"},
+        {"<style name=\"A\" parent=\"Theme.AppCompat\" />", "extends unknown or non-plugin style"},
+        {"<style name=\"A\"><item name=\"tone\">#ff000000</item></style>",
+            "is a custom attribute"},
+        {"<style name=\"A\"><item name=\"android:textColor\">?attr/brand</item></style>",
+            "references custom theme attribute"},
+        {"<style name=\"A\" parent=\"B\" /><style name=\"B\" parent=\"A\" />",
+            "Cyclic style parent chain"},
+        {"<style name=\"Missing.Child\" />", "implies parent style Missing"},
+    };
+    for (String[] item : cases) {
+      Path res = temporaryDirectory.resolve("res-" + Math.abs(item[0].hashCode()));
+      write(res.resolve("values/styles.xml"), "<resources>" + item[0] + "</resources>");
+      assertContains(expectFailure(() -> compile(res, null)).getMessage(), item[1]);
+    }
+    Path unknown = temporaryDirectory.resolve("unknown-style");
+    write(
+        unknown.resolve("layout/content.xml"),
+        """
+        <TextView xmlns:android="http://schemas.android.com/apk/res/android"
+            style="@style/Nope"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+        """);
+    assertContains(
+        expectFailure(() -> compile(unknown, null)).getMessage(), "Unknown style: @style/Nope");
+    Path framework = temporaryDirectory.resolve("framework-style");
+    write(
+        framework.resolve("layout/content.xml"),
+        """
+        <TextView xmlns:android="http://schemas.android.com/apk/res/android"
+            style="@android:style/TextAppearance.Small"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+        """);
+    assertContains(
+        expectFailure(() -> compile(framework, null)).getMessage(),
+        "Only plugin styles (@style/Name) can be applied");
+  }
+
+  @Test
+  public void resolvesFrameworkThemeAttributesAtRuntime() throws Exception {
+    Path res = temporaryDirectory.resolve("res");
+    write(
+        res.resolve("layout/content.xml"),
+        """
+        <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+            android:layout_width="match_parent"
+            android:layout_height="?android:attr/listPreferredItemHeight"
+            android:background="?android:attr/selectableItemBackground"
+            android:paddingStart="?android:attr/listPreferredItemPaddingStart">
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="?android:attr/textColorPrimary"
+                android:textSize="?android:textSize" />
+        </LinearLayout>
+        """);
+
+    compile(res, null);
+
+    String layouts =
+        Files.readString(temporaryDirectory.resolve("generated/sample/generated/X2cLayouts.java"));
+    String helper = "dev.x2c.runtime.X2cThemeAttributes.";
+    assertContains(layouts, helper + "drawable(context, android.R.attr.selectableItemBackground");
+    assertContains(layouts, helper + "dimension(context, android.R.attr.listPreferredItemHeight");
+    assertContains(
+        layouts, helper + "dimension(context, android.R.attr.listPreferredItemPaddingStart");
+    assertContains(layouts, helper + "colorStateList(context, android.R.attr.textColorPrimary");
+    assertContains(layouts, "TypedValue.COMPLEX_UNIT_PX, " + helper + "dimension(context, android.R.attr.textSize");
+    assertGeneratedSourcesCompile();
+  }
+
+  @Test
+  public void compilesRippleDrawable() throws Exception {
+    Path res = temporaryDirectory.resolve("res");
+    write(
+        res.resolve("values/colors.xml"),
+        "<resources><color name=\"surface\">#ffffffff</color></resources>");
+    write(
+        res.resolve("drawable/surface.xml"),
+        """
+        <shape xmlns:android="http://schemas.android.com/apk/res/android">
+            <solid android:color="@color/surface" />
+        </shape>
+        """);
+    write(
+        res.resolve("drawable/touch.xml"),
+        """
+        <ripple xmlns:android="http://schemas.android.com/apk/res/android"
+            android:color="?android:attr/colorControlHighlight"
+            android:radius="24dp">
+            <item android:drawable="@drawable/surface" />
+            <item android:id="@android:id/mask">
+                <shape><solid android:color="#ff000000" /></shape>
+            </item>
+        </ripple>
+        """);
+    write(
+        res.resolve("drawable/plain_ripple.xml"),
+        """
+        <ripple xmlns:android="http://schemas.android.com/apk/res/android"
+            android:color="#33000000" />
+        """);
+    write(
+        res.resolve("layout/content.xml"),
+        """
+        <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="@drawable/touch" />
+        """);
+
+    compile(res, null);
+
+    String drawables =
+        Files.readString(temporaryDirectory.resolve("generated/sample/generated/X2cDrawables.java"));
+    assertContains(
+        drawables,
+        "new RippleDrawable(dev.x2c.runtime.X2cThemeAttributes.colorStateList(context, "
+            + "android.R.attr.colorControlHighlight, \"colorControlHighlight\"), surface(context), "
+            + "touch_item_1(context));");
+    assertContains(drawables, "if (android.os.Build.VERSION.SDK_INT >= 23)");
+    assertContains(drawables, "drawable.setRadius(");
+    assertContains(
+        drawables,
+        "new RippleDrawable(android.content.res.ColorStateList.valueOf(0x33000000), null, null);");
+    assertContains(
+        Files.readString(temporaryDirectory.resolve("report/report.json")),
+        "\"rippleDrawables\": 2");
+    assertGeneratedSourcesCompile();
+
+    Path twoMasks = temporaryDirectory.resolve("two-masks");
+    write(
+        twoMasks.resolve("drawable/bad.xml"),
+        """
+        <ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#33000000">
+            <item android:id="@android:id/mask"><shape><solid android:color="#ff000000" /></shape></item>
+            <item android:id="@android:id/mask"><shape><solid android:color="#ff000000" /></shape></item>
+        </ripple>
+        """);
+    assertContains(
+        expectFailure(() -> compile(twoMasks, null)).getMessage(), "more than one @android:id/mask");
   }
 
   @Test

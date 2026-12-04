@@ -53,6 +53,7 @@ final class CompilationReportWriter {
         report.counts.put("layerListDrawables", model.layerLists.size());
         report.counts.put("insetClipScaleRotateDrawables", model.singleDrawables.size());
         report.counts.put("levelListDrawables", model.levelLists.size());
+        report.counts.put("rippleDrawables", model.ripples.size());
         report.counts.put("cdnImages", lockedAssets.size());
         report.counts.put("hostBitmapDrawables", pluginMode ? 0 : model.bitmaps.size());
         report.counts.put("customViews", model.customViews.declaredViewCount());

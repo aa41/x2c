@@ -77,6 +77,7 @@ final class GeneratedSourceWriter {
                 || !model.selectors.isEmpty()
                 || !model.layerLists.isEmpty()
                 || !model.singleDrawables.isEmpty()
-                || !model.levelLists.isEmpty();
+                || !model.levelLists.isEmpty()
+                || !model.ripples.isEmpty();
     }
 }

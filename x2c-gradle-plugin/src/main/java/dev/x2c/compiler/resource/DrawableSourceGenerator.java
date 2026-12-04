@@ -180,6 +180,31 @@ final class DrawableSourceGenerator {
             out.line("return drawable;");
             out.close();
         }
+        for (Map.Entry<String, RippleDrawableResource> item : model.ripples.entrySet()) {
+            RippleDrawableResource ripple = item.getValue();
+            out.blank();
+            out.open("public static Drawable " + javaName(item.getKey()) + "(Context context)");
+            String content;
+            if (ripple.content.isEmpty()) {
+                content = "null";
+            } else if (ripple.content.size() == 1) {
+                content = javaName(ripple.content.get(0)) + "(context)";
+            } else {
+                content = "new LayerDrawable(new Drawable[] {" + ripple.content.stream()
+                        .map(layer -> javaName(layer) + "(context)")
+                        .reduce((left, right) -> left + ", " + right).orElse("") + "})";
+            }
+            String mask = ripple.mask == null ? "null" : javaName(ripple.mask) + "(context)";
+            out.line("RippleDrawable drawable = new RippleDrawable("
+                    + rippleColorExpression(ripple.color, model) + ", " + content + ", " + mask + ");");
+            if (ripple.radius != null) {
+                out.open("if (android.os.Build.VERSION.SDK_INT >= 23)");
+                out.line("drawable.setRadius(" + roundedDimensionExpression(ripple.radius) + ");");
+                out.close();
+            }
+            out.line("return drawable;");
+            out.close();
+        }
         for (Map.Entry<String, SingleDrawable> item : model.singleDrawables.entrySet()) {
             SingleDrawable value = item.getValue();
             out.blank();
@@ -231,5 +256,23 @@ final class DrawableSourceGenerator {
         }
         out.close();
         return out.toString();
+    }
+
+    private static String rippleColorExpression(String value, Model model) {
+        if (ResourceValueParser.isFrameworkThemeAttribute(value)) {
+            String name = ResourceValueParser.frameworkThemeAttributeName(null, value);
+            return "dev.x2c.runtime.X2cThemeAttributes.colorStateList(context, android.R.attr."
+                    + name + ", " + javaString(name) + ")";
+        }
+        if (value.startsWith("@color/")) {
+            String name = ResourceValueParser.referenceName(value, "color");
+            if (model.colorSelectors.containsKey(name)) {
+                return "X2cColorStateLists." + javaName(name) + "()";
+            }
+            return "android.content.res.ColorStateList.valueOf("
+                    + colorExpression(ColorValue.reference(name)) + ")";
+        }
+        return "android.content.res.ColorStateList.valueOf(" + colorExpression(
+                ColorValue.literal(ResourceValueParser.parseColor(null, value))) + ")";
     }
 }

@@ -175,6 +175,26 @@ final class ColorSelectorItem {
     final Map<String, Boolean> states = new TreeMap<>();
 }
 
+final class StyleResource {
+    File file;
+    /** Raw parent attribute, or null when absent (implicit dotted parent applies). */
+    String parent;
+    /** Item name (for example {@code android:textColor}) to raw value, in declaration order. */
+    final Map<String, String> items = new java.util.LinkedHashMap<>();
+}
+
+/** {@code <ripple>}: built with the public RippleDrawable(color, content, mask) constructor. */
+final class RippleDrawableResource {
+    File file;
+    /** Raw color: literal, @color/ (scalar or selector) or ?android:attr/. */
+    String color;
+    DimensionValue radius;
+    /** Content layers in order; empty for a mask-only/unbounded ripple. */
+    final List<String> content = new ArrayList<>();
+    /** Drawable of the {@code @android:id/mask} item, or null. */
+    String mask;
+}
+
 final class LayerListDrawable {
     File file;
     Boolean autoMirrored;
@@ -290,12 +310,15 @@ final class Model {
     final Map<String, LayerListDrawable> layerLists = new TreeMap<>();
     final Map<String, SingleDrawable> singleDrawables = new TreeMap<>();
     final Map<String, LevelListDrawable> levelLists = new TreeMap<>();
+    final Map<String, RippleDrawableResource> ripples = new TreeMap<>();
     final Map<String, BitmapAsset> bitmaps = new TreeMap<>();
     final Map<String, String> drawableKinds = new TreeMap<>();
     final Set<String> declaredDrawables = new TreeSet<>();
     final Map<String, List<String>> drawableDependencies = new TreeMap<>();
     final Map<String, ResourceFile> layoutFiles = new TreeMap<>();
     final Map<String, LayoutNode> layouts = new TreeMap<>();
+    /** Plugin {@code <style>} resources, inlined into layouts at build time. */
+    final Map<String, StyleResource> styles = new TreeMap<>();
 
     Model(
             CustomViewRegistry customViews,

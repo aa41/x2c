@@ -16,7 +16,7 @@ import org.w3c.dom.Element;
 
 /** Parses and validates values XML into the shared compilation model. */
 final class ValuesResourceParser {
-    private static final Set<String> UNSUPPORTED_STYLE_RESOURCE_TYPES = setOf("attr", "declare-styleable", "style");
+    private static final Set<String> UNSUPPORTED_STYLE_RESOURCE_TYPES = setOf("attr", "declare-styleable");
 
     private ValuesResourceParser() {}
 
@@ -37,6 +37,10 @@ final class ValuesResourceParser {
                 }
                 // The normal AAR keeps the original resource file for AAPT2. X2C does not need to
                 // model declarations that are only used to make custom XML attributes linkable.
+                continue;
+            }
+            if (type.equals("style")) {
+                parseStyle(source, element, model);
                 continue;
             }
             String name = requireResourceName(source.file, element);
@@ -213,5 +217,30 @@ final class ValuesResourceParser {
                 }
             }
         }
+    }
+
+    /**
+     * Records a {@code <style>} for build-time inlining. Validation happens when the style is used
+     * (and for every style in plugin mode), so normal-mode theme styles do not break the build.
+     */
+    private static void parseStyle(ResourceFile source, Element element, Model model) {
+        String name = element.getAttribute("name").trim();
+        if (!name.matches("[A-Za-z_][A-Za-z0-9_.]*")) {
+            throw fail(source.file, "Invalid style name: " + name);
+        }
+        StyleResource style = new StyleResource();
+        style.file = source.file;
+        style.parent = element.hasAttribute("parent") ? element.getAttribute("parent") : null;
+        for (Element item : childElements(element)) {
+            requireTag(source.file, item, "item");
+            String attribute = item.getAttribute("name").trim();
+            if (attribute.isEmpty()) {
+                throw fail(source.file, "Style " + name + " has an <item> without name");
+            }
+            if (style.items.put(attribute, item.getTextContent().trim()) != null) {
+                throw fail(source.file, "Style " + name + " declares " + attribute + " twice");
+            }
+        }
+        putUnique(model.styles, name, style, source.file, "style");
     }
 }

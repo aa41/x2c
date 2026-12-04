@@ -111,7 +111,9 @@ python3 scripts/install-x2c-skill.py --tool codex --tool claude \
 
 framework 静态 children 容器覆盖 `LinearLayout`、`FrameLayout`、`RelativeLayout`、`GridLayout`、`TableLayout/TableRow`、`RadioGroup`、两类 ScrollView、ViewAnimator 家族、Toolbar、ActionMenuView 及常见 framework 复合容器；分别生成真实的 Linear/Frame/Relative/Grid/Table/Radio/Toolbar/LayoutParams 和 Relative rule/Grid spec。`ListView`、`GridView`、`Spinner` 等 AdapterView 虽是 ViewGroup，但其 child 由 adapter 管理，因此作为 XML 静态父节点会明确失败。
 
-以下插件自带资源内容继续直接失败：resource qualifier、style/theme/styleable、vector/ripple/nine-patch/animated-vector、Data/View Binding、`<merge>`、Manifest 资源入口、重复 overlay 资源和未知标签/属性。它们需要 AAPT2 resource table、theme/configuration 或专用运行时协议，不能用普通 class 常量无损替代。Activity 的宿主预埋真实 theme 是独立组件协议，不代表插件 style XML 已转为 class。
+View 上的 `style="@style/..."`/`textAppearance` 在构建期展开（仅插件 style、`android:` 属性），`?android:attr/...`
+运行时按页面主题解析，`<ripple>` 通过公开构造生成。以下插件自带资源内容继续直接失败：resource qualifier、Activity
+theme、styleable/自定义 `?attr`、继承系统或 AppCompat 的 style、vector/nine-patch/animated-vector、Data/View Binding、`<merge>`、Manifest 资源入口、重复 overlay 资源和未知标签/属性。它们需要 AAPT2 resource table、theme/configuration 或专用运行时协议，不能用普通 class 常量无损替代。Activity 的宿主预埋真实 theme 是独立组件协议，不代表插件 style XML 已转为 class。
 
 `plurals` 生成显式 `Quantity` API，由调用方提供 CLDR quantity；它不会伪装成 `Resources.getQuantityString()` 的 locale 自动选择。`ring` 的显式 innerRadius/thickness 只在 `x2c.minApi >= 29` 时允许，因为更低版本没有对应 public API。
 

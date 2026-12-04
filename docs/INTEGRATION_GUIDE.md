@@ -16,7 +16,8 @@
 插件模式当前**不支持**，遇到这些先改设计或留在宿主：
 
 - AndroidX / AppCompat / Fragment / Material 作为插件 Activity 的父类或依赖；
-- 插件自带 theme/style/styleable、vector/ripple/9-patch/动画 drawable、locale/night/density 等 qualifier；
+- 插件自带 Activity 主题、自定义属性（`declare-styleable`、`?attr/...`）、vector/9-patch/动画 drawable、
+  locale/night/density 等 qualifier（View 上的 `style=`、`?android:attr/...` 和 `<ripple>` 已支持，见 2.3）；
 - 插件 Manifest 中声明组件、权限或被系统冷启动的 intent-filter；
 - 热更新替换已加载的插件（新版本在下次冷启动生效）；
 - native so、assets、Java resources。
@@ -124,6 +125,15 @@ Drawable icon = res.getDrawable(this, "host_only_icon"); // 插件未声明时�
 ```
 
 - 插件自己声明的资源优先；插件没有的 string/color/bool/integer/dimen/drawable 回退宿主同名资源。
+- **View 样式**：布局中的 `style="@style/Name"` 和 `android:textAppearance="@style/Name"` 在构建期展开为
+  属性，优先级与 Android 一致（显式属性 > style 链 > textAppearance）。style 只能设置 `android:` 属性，
+  父样式只能是插件自己的 style（显式 `parent` 或点号隐式父样式）；继承 `@android:style/`、AppCompat、
+  Material 或宿主 style 会构建失败。
+- **系统主题属性**：属性值可写 `?android:attr/xxx`（如 `?android:attr/textColorPrimary`、
+  `?android:attr/selectableItemBackground`、`?android:attr/listPreferredItemHeight`），运行时按页面主题
+  （宿主 `themeKey` 对应的 style）解析；主题未定义该属性时明确抛错。自定义 `?attr/xxx` 仍不支持。
+- **水波纹**：`<ripple>` drawable 支持 `android:color`（颜色、`@color/` 或 `?android:attr/`）、
+  `android:radius`、内容 `<item>` 和一个 `@android:id/mask` item。
 - `R2.id` 只能当 View ID 用，不能传给系统 `Resources.getXxx()`。
 - 布局里引用而插件未定义的宿主资源会被自动推断，记录在 `report.json` 的 `inferredHostResources`，
   宿主缺失时插件加载阶段就会失败。
@@ -427,7 +437,7 @@ x2c-plugin-v2
 | 坑点 | 影响 | 建议 |
 |---|---|---|
 | 不支持资源 qualifier（`values-night`、`values-en`、`drawable-xxhdpi` 等） | 插件 UI 不能靠资源目录实现深色模式、多语言、多密度适配 | 在代码中根据 `uiMode`/`Locale` 选择不同的资源名，或把这类页面留在宿主 |
-| 不支持插件自带 theme/style/styleable、vector/ripple/9-patch/动画 drawable | 点击水波纹、矢量图标、九宫格背景需要换实现 | 用 selector/shape 组合、位图走 CDN，或引用宿主资源 |
+| 不支持插件自带 Activity 主题、自定义属性（styleable、`?attr/`）、vector/9-patch/动画 drawable；style 不能继承系统/AppCompat/宿主 style | 矢量图标、九宫格背景需要换实现；依赖 AppCompat 样式的布局需要改写 | 水波纹用 `<ripple>`、系统主题色用 `?android:attr/`；矢量图和九宫格图放宿主资源按名称引用，或位图走 CDN |
 | 自定义 View 构造时拿不到真实 `AttributeSet` | 依赖 `obtainStyledAttributes` 初始化的自定义 View 无法直接接入 | 改为 setter 契约（`customViewsFile`） |
 | 插件位图只能走 CDN，由宿主图片加载器加载 | 无网/弱网时插件图片不显示 | 宿主加载器提供占位图和磁盘缓存 |
 

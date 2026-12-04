@@ -118,6 +118,32 @@ final class XmlSupport {
         }
     }
 
+    /**
+     * Layout variant: {@code style="@style/..."} is inlined by {@link StyleInliner} and
+     * {@code ?android:attr/...} values are resolved from the Context theme at runtime. Activity
+     * themes ({@code android:theme}) and custom theme attributes ({@code ?attr/...}) still need a
+     * resource table and are rejected.
+     */
+    static void rejectLayoutThemeSyntax(File file, Element element) {
+        NamedNodeMap attributes = element.getAttributes();
+        for (int index = 0; index < attributes.getLength(); index++) {
+            Node attribute = attributes.item(index);
+            if (ANDROID_NS.equals(attribute.getNamespaceURI())
+                    && attribute.getLocalName().equals("theme")) {
+                throw fail(file, "android:theme is not supported in layouts; plugin Activity themes "
+                        + "come from the host themeKey");
+            }
+            String value = attribute.getNodeValue().trim();
+            if (value.startsWith("?") && !value.startsWith("?android:")) {
+                throw fail(file, "Only framework theme attributes (?android:attr/...) are supported; "
+                        + "custom theme attribute references need a resource table: " + value);
+            }
+        }
+        for (Element child : childElements(element)) {
+            rejectLayoutThemeSyntax(file, child);
+        }
+    }
+
     static List<Element> childElements(Element element) {
         List<Element> result = new ArrayList<>();
         NodeList children = element.getChildNodes();

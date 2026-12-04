@@ -62,6 +62,10 @@ public final class ResourceCompilationEngine {
                 parseValues(file, model, pluginMode);
             }
         }
+        if (pluginMode) {
+            // Plugin styles are build-time macros only; fail closed on any invalid one.
+            StyleInliner.validateAll(model);
+        }
         validateValueReferences(model);
         for (ResourceFile file : files) {
             if (file.kind.equals("color")) {

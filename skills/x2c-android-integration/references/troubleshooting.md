@@ -23,6 +23,12 @@ generation and must fail if disabled.
 Move project-derived paths/providers into annotated task properties during configuration. Task
 actions must use those properties or injected filesystem services, not `getProject()`.
 
+### Style cannot be inlined / custom theme attribute
+
+Plugin styles are build-time macros: items must be `android:` attributes and parents must be plugin
+styles. Rewrite `parent="@android:style/..."`/AppCompat/host parents into the plugin's own style, and
+replace `?attr/custom` with `?android:attr/...` or an explicit value.
+
 ### Unsupported XML/styleable/qualifier/vector error
 
 This is a product boundary, not a parser fallback request. Redesign into the supported generated

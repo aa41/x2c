@@ -40,7 +40,8 @@ final class LayoutResourceParser {
   static void parseLayout(ResourceFile source, Model model) {
     String name = resourceNameFromFile(source.file);
     Document document = parseXml(source.file);
-    rejectThemeSyntax(source.file, document);
+    rejectLayoutThemeSyntax(source.file, document.getDocumentElement());
+    StyleInliner.inline(source.file, document.getDocumentElement(), model);
     LayoutNode root = parseLayoutNode(
         source.file, document.getDocumentElement(), model, null, new LinkedHashSet<String>());
     putUnique(model.layouts, name, root, source.file, "layout");
@@ -237,8 +238,9 @@ final class LayoutResourceParser {
     }
     try {
       Document document = parseXml(included.file);
-      rejectThemeSyntax(included.file, document);
+      rejectLayoutThemeSyntax(included.file, document.getDocumentElement());
       Element includedRoot = document.getDocumentElement();
+      StyleInliner.inline(included.file, includedRoot, model);
       validateIncludeAttributes(file, include, includedRoot, model, parent);
       applyIncludeOverrides(include, includedRoot);
       return parseLayoutNode(included.file, includedRoot, model, parent, includeStack);
@@ -360,6 +362,9 @@ final class LayoutResourceParser {
 
   private static String normalizedAttributeValue(
       File file, String name, String value, CustomViewRegistry.AttributeSpec customAttribute) {
+    if (isFrameworkThemeAttribute(value.trim())) {
+      return value.trim();
+    }
     if (customAttribute != null && "STRING".equals(customAttribute.type())) {
       return decodeAndroidText(file, value);
     }

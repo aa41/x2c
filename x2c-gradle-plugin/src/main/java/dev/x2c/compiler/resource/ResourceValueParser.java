@@ -189,7 +189,27 @@ final class ResourceValueParser {
         return ColorValue.literal(parseColor(file, value));
     }
 
+    /** {@code ?android:attr/name} or {@code ?android:name}: resolved from the Context theme at runtime. */
+    static boolean isFrameworkThemeAttribute(String value) {
+        return value != null && value.startsWith("?android:");
+    }
+
+    static String frameworkThemeAttributeName(File file, String value) {
+        String name = value.startsWith("?android:attr/")
+                ? value.substring("?android:attr/".length())
+                : value.substring("?android:".length());
+        if (!name.matches("[A-Za-z_][A-Za-z0-9_]*")) {
+            throw fail(file, "Invalid framework theme attribute reference: " + value);
+        }
+        return name;
+    }
+
+    /** Validation-only callers: a theme reference has no build-time dimension value. */
     static DimensionValue resolveDimension(File file, String value, Model model) {
+        if (isFrameworkThemeAttribute(value)) {
+            frameworkThemeAttributeName(file, value);
+            return null;
+        }
         if (value.startsWith("@dimen/")) {
             String reference = referenceName(value, "dimen");
             if (!model.dimens.containsKey(reference)
@@ -202,6 +222,10 @@ final class ResourceValueParser {
     }
 
     static void resolveColorOrDrawable(File file, String value, Model model, boolean colorOnly) {
+        if (isFrameworkThemeAttribute(value)) {
+            frameworkThemeAttributeName(file, value);
+            return;
+        }
         if (value.startsWith("@color/")) {
             String reference = referenceName(value, "color");
             if (!model.colors.containsKey(reference)
@@ -226,6 +250,10 @@ final class ResourceValueParser {
     }
 
     static void resolveColorStateList(File file, String value, Model model) {
+        if (isFrameworkThemeAttribute(value)) {
+            frameworkThemeAttributeName(file, value);
+            return;
+        }
         if (value.startsWith("@color/") && model.colorSelectors.containsKey(referenceName(value, "color"))) {
             return;
         }
@@ -233,6 +261,10 @@ final class ResourceValueParser {
     }
 
     static void resolveForeground(File file, String value, Model model) {
+        if (isFrameworkThemeAttribute(value)) {
+            frameworkThemeAttributeName(file, value);
+            return;
+        }
         if (value.startsWith("@drawable/")) {
             resolveGeneratedDrawable(file, value, model);
         } else {
@@ -241,6 +273,10 @@ final class ResourceValueParser {
     }
 
     static void resolveGeneratedDrawable(File file, String value, Model model) {
+        if (isFrameworkThemeAttribute(value)) {
+            frameworkThemeAttributeName(file, value);
+            return;
+        }
         String reference = referenceName(value, "drawable");
         String kind = model.drawableKinds.get(reference);
         if (kind != null) {
@@ -256,6 +292,10 @@ final class ResourceValueParser {
     }
 
     static void resolveCompoundDrawable(File file, String value, Model model) {
+        if (isFrameworkThemeAttribute(value)) {
+            frameworkThemeAttributeName(file, value);
+            return;
+        }
         String reference = referenceName(value, "drawable");
         String kind = model.drawableKinds.get(reference);
         if (kind != null) {
@@ -281,6 +321,10 @@ final class ResourceValueParser {
     }
 
     static void resolveBoolean(File file, String value, Model model, String name) {
+        if (isFrameworkThemeAttribute(value)) {
+            frameworkThemeAttributeName(file, value);
+            return;
+        }
         if (value.startsWith("@bool/")) {
             String reference = referenceName(value, "bool");
             if (!model.bools.containsKey(reference)
@@ -293,6 +337,10 @@ final class ResourceValueParser {
     }
 
     static void resolveInteger(File file, String value, Model model, String name) {
+        if (isFrameworkThemeAttribute(value)) {
+            frameworkThemeAttributeName(file, value);
+            return;
+        }
         if (value.startsWith("@integer/")) {
             String reference = referenceName(value, "integer");
             if (!model.integers.containsKey(reference)
@@ -321,6 +369,10 @@ final class ResourceValueParser {
     }
 
     static void resolveDrawable(File file, String value, Model model) {
+        if (isFrameworkThemeAttribute(value)) {
+            frameworkThemeAttributeName(file, value);
+            return;
+        }
         String reference = referenceName(value, "drawable");
         if (!model.drawableKinds.containsKey(reference)
                 && !model.hostResources.use("drawable", reference)) {
@@ -329,6 +381,10 @@ final class ResourceValueParser {
     }
 
     static void resolveString(File file, String value, Model model) {
+        if (isFrameworkThemeAttribute(value)) {
+            frameworkThemeAttributeName(file, value);
+            return;
+        }
         if (!value.startsWith("@")) {
             return;
         }
@@ -340,6 +396,10 @@ final class ResourceValueParser {
     }
 
     static void parseLayoutSize(File file, String value, Model model) {
+        if (isFrameworkThemeAttribute(value)) {
+            frameworkThemeAttributeName(file, value);
+            return;
+        }
         if (java.util.Arrays.asList("match_parent", "fill_parent", "wrap_content").contains(value)) {
             return;
         }

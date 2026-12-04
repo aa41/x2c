@@ -8,6 +8,7 @@ import static dev.x2c.compiler.resource.CollectionSupport.setOf;
 import dev.x2c.compiler.ResourceCompilationException;
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -26,8 +27,12 @@ final class DrawableResourceParser {
     static void parseDrawable(ResourceFile source, Model model) {
         String name = resourceNameFromFile(source.file);
         Document document = parseXml(source.file);
-        rejectThemeSyntax(source.file, document);
         Element root = document.getDocumentElement();
+        if (root.getTagName().equals("ripple")) {
+            parseRippleDrawable(source, name, root, model);
+            return;
+        }
+        rejectThemeSyntax(source.file, document);
         switch (root.getTagName()) {
             case "shape": parseShapeDrawable(source, name, root, model); break;
             case "selector": parseSelectorDrawable(source, name, root, model); break;
@@ -279,6 +284,69 @@ final class DrawableResourceParser {
         putUnique(model.layerLists, name, drawable, source.file, "layer-list drawable");
         model.drawableDependencies.put(name, drawable.items.stream().map(item -> item.drawable)
                 .collect(Collectors.toList()));
+    }
+
+    /**
+     * {@code <ripple android:color android:radius>} with optional content items and one
+     * {@code @android:id/mask} item. Only the ripple color may reference a framework theme
+     * attribute (commonly ?android:attr/colorControlHighlight); everything else follows the
+     * regular drawable rules.
+     */
+    static void parseRippleDrawable(ResourceFile source, String name, Element root, Model model) {
+        rejectAttributes(source.file, root, setOf("color", "radius"));
+        if (model.minApi < 21) {
+            throw fail(source.file, "<ripple> requires x2c.minApi >= 21 (RippleDrawable)");
+        }
+        RippleDrawableResource drawable = new RippleDrawableResource();
+        drawable.file = source.file;
+        drawable.color = requireAttribute(source.file, root, "color").trim();
+        validateRippleColor(source.file, drawable.color, model);
+        String radius = androidAttribute(root, "radius");
+        if (!radius.isEmpty()) {
+            if (isFrameworkThemeAttribute(radius)) {
+                throw fail(source.file, "ripple radius must be a dimension, not a theme attribute");
+            }
+            drawable.radius = resolveDimension(source.file, radius, model);
+        }
+        List<Element> children = childElements(root);
+        for (int index = 0; index < children.size(); index++) {
+            Element child = children.get(index);
+            requireTag(source.file, child, "item");
+            rejectThemeSyntax(source.file, child);
+            rejectAttributes(source.file, child, setOf("drawable", "id"));
+            String id = androidAttribute(child, "id");
+            String item = parseDrawableReferenceOrInline(source, name, index, child, model);
+            if (id.equals("@android:id/mask")) {
+                if (drawable.mask != null) {
+                    throw fail(source.file, "ripple declares more than one @android:id/mask item");
+                }
+                drawable.mask = item;
+            } else if (!id.isEmpty()) {
+                throw fail(source.file, "ripple items support only android:id=\"@android:id/mask\"");
+            } else {
+                drawable.content.add(item);
+            }
+        }
+        registerDrawableName(model, name, "ripple", source.file);
+        putUnique(model.ripples, name, drawable, source.file, "ripple drawable");
+        List<String> dependencies = new ArrayList<>(drawable.content);
+        if (drawable.mask != null) dependencies.add(drawable.mask);
+        model.drawableDependencies.put(name, dependencies);
+    }
+
+    private static void validateRippleColor(java.io.File file, String value, Model model) {
+        if (isFrameworkThemeAttribute(value)) {
+            frameworkThemeAttributeName(file, value);
+            return;
+        }
+        if (value.startsWith("?")) {
+            throw fail(file, "Only framework theme attributes (?android:attr/...) are supported: " + value);
+        }
+        if (value.startsWith("@color/")
+                && model.colorSelectors.containsKey(referenceName(value, "color"))) {
+            return;
+        }
+        resolveColor(file, value, model);
     }
 
     static void parseInsetDrawable(ResourceFile source, String name, Element root, Model model) {

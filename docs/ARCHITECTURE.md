@@ -312,7 +312,10 @@ framework 静态 child 容器包括：
 - composition：selector、layer-list、inset、clip、scale、rotate、level-list；
 - drawable 引用执行未知引用、循环依赖和异步 bitmap 混用检查。
 
-当前 plugin 模式明确拒绝插件自带的 qualifier、style/theme/styleable、vector、ripple、nine-patch、animated drawable、`<merge>`、Data/View Binding 和 AAPT2 overlay。插件业务可通过 `X2cResources` 按名称查询插件资源，或在插件未声明同名资源时查询受支持的宿主 value/drawable；这不等价于完整 Android resource overlay。Activity 的 `themeKey` 只选择宿主预埋真实 style，不会把插件 style XML 编译成 class。
+View 级 `style=`/`textAppearance` 由 `StyleInliner` 在构建期展开（插件 style 链、仅 `android:` 属性，显式属性 >
+style > textAppearance），`?android:attr/` 生成 `X2cThemeAttributes` 运行时主题解析，`<ripple>` 用公开
+`RippleDrawable` 构造。当前 plugin 模式明确拒绝插件自带的 qualifier、Activity theme、styleable/自定义 `?attr`、
+继承系统/AppCompat/宿主的 style、vector、nine-patch、animated drawable、`<merge>`、Data/View Binding 和 AAPT2 overlay。插件业务可通过 `X2cResources` 按名称查询插件资源，或在插件未声明同名资源时查询受支持的宿主 value/drawable；这不等价于完整 Android resource overlay。Activity 的 `themeKey` 只选择宿主预埋真实 style，不会把插件 style XML 编译成 class。
 
 ### 5.8 图片模型
 
@@ -775,7 +778,7 @@ JVM 单元测试统一为 JUnit 4（各模块 `test` 及 `lifecycleTest`、`runt
 
 ### P1：资源与 UI
 
-- 评估 `<merge>`、vector/ripple/nine-patch，并继续扩充 include 差分用例；
+- 评估 `<merge>`、vector/nine-patch（ripple、`style=`、`?android:attr` 已支持），并继续扩充 include 差分用例；
 - 增加标准 inflater 差分测试；
 - 生产级 Coil/Glide adapter、磁盘缓存、离线占位和证书策略；
 - AndroidX/Fragment/AppCompat 以独立适配层进入，不污染原生基线。

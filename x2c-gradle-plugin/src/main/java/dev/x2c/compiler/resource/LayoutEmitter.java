@@ -466,7 +466,13 @@ final class LayoutEmitter {
       }
       if (attrs.containsKey("textSize")) {
         String value = attrs.get("textSize");
-        if (value.startsWith("@dimen/")) {
+        if (isFrameworkThemeAttribute(value)) {
+          out.line(
+              variable
+                  + ".setTextSize(TypedValue.COMPLEX_UNIT_PX, "
+                  + dimensionValueExpression(value)
+                  + ");");
+        } else if (value.startsWith("@dimen/")) {
           out.line(
               variable
                   + ".setTextSize(TypedValue.COMPLEX_UNIT_PX, "
@@ -494,7 +500,9 @@ final class LayoutEmitter {
       }
       emitTextProperties(node, variable);
     } else if (IMAGE_VIEW_TAGS.contains(node.tag)) {
-      if (attrs.containsKey("src")) {
+      if (attrs.containsKey("src") && isFrameworkThemeAttribute(attrs.get("src"))) {
+        out.line(variable + ".setImageDrawable(" + drawableValueExpression(attrs.get("src")) + ");");
+      } else if (attrs.containsKey("src")) {
         String source = referenceName(attrs.get("src"), "drawable");
         if (model.bitmaps.containsKey(source)) {
           if (pluginMode) {
@@ -765,7 +773,7 @@ final class LayoutEmitter {
       out.line(
           variable
               + ".setThumb("
-              + drawableExpression(referenceName(attrs.get("thumb"), "drawable"))
+              + drawableValueExpression(attrs.get("thumb"))
               + ");");
     }
     if (node.tag.equals("RatingBar")) {
@@ -794,11 +802,7 @@ final class LayoutEmitter {
       if (value.startsWith("@color/") || value.startsWith("#")) {
         out.line(variable + ".setBackgroundColor(" + colorValueExpression(value) + ");");
       } else {
-        out.line(
-            variable
-                + ".setBackground("
-                + drawableExpression(referenceName(value, "drawable"))
-                + ");");
+        out.line(variable + ".setBackground(" + drawableValueExpression(value) + ");");
       }
     }
     if (attrs.containsKey("backgroundTint")) {
@@ -994,7 +998,7 @@ final class LayoutEmitter {
       emitIndividualMargins(attrs, params);
       return;
     }
-    if (!all.startsWith("@")) {
+    if (!all.startsWith("@") && !isFrameworkThemeAttribute(all)) {
       if (parseDimension(null, all).value.startsWith("-")) {
         emitIndividualMargins(attrs, params);
       } else {
@@ -1084,7 +1088,7 @@ final class LayoutEmitter {
     if ("FLOAT".equals(type)) return floatLiteral(floatValue(attribute.value));
     if ("GRAVITY".equals(type)) return gravityExpression(attribute.value);
     if ("DRAWABLE".equals(type)) {
-      return drawableExpression(referenceName(attribute.value, "drawable"));
+      return drawableValueExpression(attribute.value);
     }
     if ("IMAGE_ASSET".equals(type)) {
       String name = referenceName(attribute.value, "drawable");
@@ -1128,7 +1132,21 @@ final class LayoutEmitter {
     return "Math.round(" + dimensionValueExpression(value) + ")";
   }
 
+  /** Runtime theme lookup for {@code ?android:attr/name}; {@code kind} is an X2cThemeAttributes method. */
+  private String themeExpression(String kind, String value) {
+    String name = frameworkThemeAttributeName(null, value);
+    return "dev.x2c.runtime.X2cThemeAttributes." + kind + "(context, android.R.attr." + name
+        + ", " + javaString(name) + ")";
+  }
+
+  /** {@code @drawable/name} or a framework theme drawable attribute. */
+  private String drawableValueExpression(String value) {
+    if (isFrameworkThemeAttribute(value)) return themeExpression("drawable", value);
+    return drawableExpression(referenceName(value, "drawable"));
+  }
+
   private String dimensionValueExpression(String value) {
+    if (isFrameworkThemeAttribute(value)) return themeExpression("dimension", value);
     if (value.startsWith("@dimen/")) {
       return dimenReference(value);
     }
@@ -1154,6 +1172,7 @@ final class LayoutEmitter {
   }
 
   private String stringExpression(String value) {
+    if (isFrameworkThemeAttribute(value)) return themeExpression("text", value);
     if (value.startsWith("@string/")) {
       String name = referenceName(value, "string");
       return pluginMode
@@ -1164,6 +1183,7 @@ final class LayoutEmitter {
   }
 
   private String colorValueExpression(String value) {
+    if (isFrameworkThemeAttribute(value)) return themeExpression("color", value);
     if (value.startsWith("@color/")) {
       String name = referenceName(value, "color");
       return pluginMode
@@ -1174,6 +1194,7 @@ final class LayoutEmitter {
   }
 
   private String colorStateListExpression(String value) {
+    if (isFrameworkThemeAttribute(value)) return themeExpression("colorStateList", value);
     if (value.startsWith("@color/")) {
       String name = referenceName(value, "color");
       if (pluginMode) {
@@ -1187,13 +1208,14 @@ final class LayoutEmitter {
   }
 
   private String foregroundExpression(String value) {
-    if (value.startsWith("@drawable/")) {
-      return drawableExpression(referenceName(value, "drawable"));
+    if (value.startsWith("@drawable/") || isFrameworkThemeAttribute(value)) {
+      return drawableValueExpression(value);
     }
     return "new ColorDrawable(" + colorValueExpression(value) + ")";
   }
 
   private String booleanExpression(String value) {
+    if (isFrameworkThemeAttribute(value)) return themeExpression("bool", value);
     if (value.startsWith("@bool/")) {
       String name = referenceName(value, "bool");
       return pluginMode
@@ -1204,6 +1226,7 @@ final class LayoutEmitter {
   }
 
   private String integerExpression(String value) {
+    if (isFrameworkThemeAttribute(value)) return themeExpression("integer", value);
     if (value.startsWith("@integer/")) {
       String name = referenceName(value, "integer");
       return pluginMode
@@ -1342,6 +1365,7 @@ final class LayoutEmitter {
 
   private String optionalCompoundDrawable(String value) {
     if (value == null) return "null";
+    if (isFrameworkThemeAttribute(value)) return drawableValueExpression(value);
     String name = referenceName(value, "drawable");
     if (!pluginMode && model.bitmaps.containsKey(name)) {
       return "context.getResources().getDrawable(X2cModule.identifier(\"drawable\", "

@@ -1,0 +1,17 @@
+<resources>
+    <!-- Build-time inlined plugin styles; the inflater-diff fixture checks them against AAPT. -->
+    <style name="ProbeText">
+        <item name="android:textSize">15sp</item>
+        <item name="android:textColor">?android:attr/textColorPrimary</item>
+        <item name="android:paddingTop">6dp</item>
+    </style>
+    <style name="ProbeText.Title">
+        <item name="android:textSize">20sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="ProbeCaption" parent="">
+        <item name="android:textColor">#ff666666</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textStyle">italic</item>
+    </style>
+</resources>
