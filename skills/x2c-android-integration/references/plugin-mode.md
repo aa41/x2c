@@ -170,6 +170,11 @@ if (X2cPluginManager.get().isLoadable("com.example.feature")) {
 }
 ```
 
+Initialize the manager and apply configuration in the main process only (the store has no
+cross-process lock). Point notifications, widgets, deep links and `PendingIntent`s at a host
+trampoline Activity that waits for the configuration result and `load()` before starting the plugin
+page; targeting a plugin page directly finishes on a cold start.
+
 Keep plugin entrances disabled until the configuration result makes them loadable. A
 framework-restored plugin container whose plugin is not loaded yet finishes itself; route the user
 from host UI once loading completes. The fixed entry class name and expected component set belong to

@@ -21,7 +21,8 @@
 - 热更新替换已加载的插件（新版本在下次冷启动生效）；
 - native so、assets、Java resources。
 
-不支持的输入一律**构建失败**并给出原因，不会生成“能编过但运行错”的产物。
+不支持的输入一律**构建失败**并给出原因，不会生成“能编过但运行错”的产物。构建期无法发现的限制
+（配置变化重建、通知冷启动、多进程、库脱糖等）集中列在 [第 6 章](#6-已知限制与坑点)，接入前务必通读。
 
 ## 1. 角色与流程
 
@@ -116,7 +117,8 @@ Drawable icon = res.getDrawable(this, "host_only_icon"); // 插件未声明时�
 
 插件 Activity 实际运行在宿主的容器 Activity 里，Activity API 由一张代理表管理，表外 API **构建失败**：
 
-- **可以照常重写并调用 `super`**：生命周期、`onActivityResult`、权限回调、`onConfigurationChanged`、
+- **可以照常重写并调用 `super`**：生命周期、`onActivityResult`、权限回调、`onConfigurationChanged`
+  （注意：容器不声明 `configChanges`，旋转/深色模式/语言等标准配置变化会重建页面而不是回调它，见 6.1）、
   `onBackPressed`、`finish()`、触摸/按键（`dispatchTouchEvent`、`onKeyDown/Up` 等）、
   `onAttachedToWindow`、多窗口/画中画变化、options/context menu 回调。
 - **可以直接调用**（在宿主容器上执行）：`getOnBackInvokedDispatcher`、
@@ -380,10 +382,70 @@ x2c-plugin-v2
 | `ClassNotFoundException` / `NoSuchMethodError`（插件运行中） | 宿主缺少插件依赖的类/方法，或被 R8 移除 | 补 keep；服务端版本区间排除不兼容宿主 |
 | 返回键直接退出插件页面 | Android 16 + targetSdk 36 不再回调 `onBackPressed()` | 按 2.4 注册 `OnBackInvokedCallback` |
 | 宿主资源找不到 | 资源被压缩删除或名称不符 | `tools:keep` 或静态引用；核对 `inferredHostResources` |
+| 旋转/切换深色模式后页面状态丢失 | 容器不声明 `configChanges`，页面被重建 | 状态写进 `onSaveInstanceState`（见 6.1） |
+| 从通知/Deep Link 打开插件页“闪一下就关闭” | 冷启动时插件尚未加载 | 入口改为宿主中转页（见 6.1） |
+| 三方 SDK 报 `NameNotFoundException` 或识别不到 Activity | 插件 Activity 不在 Manifest 中 | 传 `getContainerActivity()`（见 6.1） |
+| 插件内某个 SDK 显示“未初始化” | 插件打包了宿主已有的库，形成两份静态状态 | 共享 SDK 改为插件 `compileOnly`、宿主提供（见 6.3） |
+| Android 8.0 以下 `NoClassDefFoundError: java.time...` | 插件未做库脱糖 | 避免相关 API（见 6.3） |
 
 更多见 AI Skill 的 `references/troubleshooting.md`。
 
-## 6. 用 AI 助手接入
+## 6. 已知限制与坑点
+
+以下内容不会在构建期报错，或者只在特定场景出现，接入前请逐条确认。
+
+### 6.1 页面与组件
+
+| 坑点 | 影响 | 建议 |
+|---|---|---|
+| 容器 Activity 不声明 `configChanges`、`windowSoftInputMode`、`taskAffinity`、`excludeFromRecents` 等 Manifest 属性 | 旋转、深色模式、字体缩放、语言切换都会**销毁并重建**插件页面，不能像原生那样声明 `configChanges` 自己处理；`onConfigurationChanged` 对这些变化不会被调用 | 所有页面状态（播放进度、输入内容、滚动位置）都写进 `onSaveInstanceState`；软键盘模式用 `getWindow().setSoftInputMode()`、方向用 `setRequestedOrientation()` 在运行时设置；需要独立任务栈/不进最近任务的页面留在宿主 |
+| 插件 Activity 的 `getComponentName()` 是插件类名，不在宿主 Manifest 中 | 三方 SDK 用它查 `PackageManager.getActivityInfo()`、读 meta-data 或主题时抛 `NameNotFoundException`；`instanceof AppCompatActivity/FragmentActivity`、按类名做白名单的 SDK 也会失效 | 给三方 SDK 传 `getContainerActivity()`；依赖 AppCompat/Fragment 身份的 SDK 页面留在宿主 |
+| 通知、桌面小组件、Deep Link、`PendingIntent` 直接指向插件页面 | 进程被杀后从这些入口冷启动时，服务端配置还没返回、插件尚未加载，容器会直接关闭（上报 `x2c.plugin.container.restore`），用户看到“闪一下就没了” | 这些入口统一指向**宿主中转页**：等配置返回、`load()` 成功后再 `PluginActivityManager.startActivity`，失败时展示宿主兜底页 |
+| 进程被杀后从最近任务恢复插件页面 | 同上，页面关闭并回到宿主，插件页面的保存状态不会恢复 | 关键流程（支付、表单）不要只依赖系统恢复；必要时由业务自行持久化草稿 |
+| 容量：每种 `windowProfile + launchMode` 全进程 8 个不同 Activity，Service 全进程 8 个 | 超出时构建期失败（单插件）或运行期启动失败（多插件合计） | 规划插件页面数量，跨插件合计也要统计 |
+| Service 不支持 sticky、进程死亡后不自动重启；Receiver 只支持显式、非导出路由；Provider 仅同进程 | 依赖 `START_STICKY`、开机广播、跨应用 Provider 的功能无法放进插件 | 这些能力放在宿主，通过宿主接口供插件调用 |
+
+### 6.2 资源与 UI
+
+| 坑点 | 影响 | 建议 |
+|---|---|---|
+| 不支持资源 qualifier（`values-night`、`values-en`、`drawable-xxhdpi` 等） | 插件 UI 不能靠资源目录实现深色模式、多语言、多密度适配 | 在代码中根据 `uiMode`/`Locale` 选择不同的资源名，或把这类页面留在宿主 |
+| 不支持插件自带 theme/style/styleable、vector/ripple/9-patch/动画 drawable | 点击水波纹、矢量图标、九宫格背景需要换实现 | 用 selector/shape 组合、位图走 CDN，或引用宿主资源 |
+| 自定义 View 构造时拿不到真实 `AttributeSet` | 依赖 `obtainStyledAttributes` 初始化的自定义 View 无法直接接入 | 改为 setter 契约（`customViewsFile`） |
+| `X2cResources.inflate(..., attachToRoot=true)` 返回新增的子 View，而系统 `LayoutInflater` 返回父容器 | 直接替换系统调用时取到的对象不同 | 统一使用 `attachToRoot=false` 再手动 `addView`，或按返回值语义调整 |
+| 插件位图只能走 CDN，由宿主图片加载器加载 | 无网/弱网时插件图片不显示 | 宿主加载器提供占位图和磁盘缓存 |
+
+### 6.3 类加载、依赖与构建
+
+| 坑点 | 影响 | 建议 |
+|---|---|---|
+| 插件类优先加载：插件里打包了与宿主同名的类，以插件的为准 | 同一个库在宿主和插件各有一份时，单例、静态状态、SDK 初始化分裂成两份（例如统计 SDK 在插件里“未初始化”） | 宿主与插件共享的 SDK 一律由宿主提供，插件 `compileOnly`；只有插件私有的库才打进插件 |
+| Kotlin 标准库、协程等 | 同上：要么由宿主提供（插件 `compileOnly` + 宿主 keep），要么插件私有打包（体积变大、身份独立） | 与宿主团队约定 Kotlin 版本；开启 `-Xjvm-default` 后接口 default 方法同样受脱糖边界检查 |
+| 宿主开启 coreLibraryDesugaring 时，插件 D8 **不做库脱糖** | 插件调用 `java.time`、部分 `java.util.stream` 等 API 时，在 Android 8.0 以下设备运行期崩溃；**目前构建期不会报错** | 插件避免这些 API，或只在 API 26+ 分支中使用 |
+| 宿主 R8 看不到插件的调用 | 插件依赖的宿主类/方法/资源被裁剪后运行期才报 `NoSuchMethodError` 等 | 按 3.5 补 keep，并用开启混淆的 release 包实测 |
+| ClassLoader 不是安全沙箱 | 插件与宿主同进程同 UID，拥有宿主全部权限和数据访问能力 | 只下发受信发布方签名的插件；插件代码与宿主代码同等审查 |
+
+### 6.4 下发与运行
+
+| 坑点 | 影响 | 建议 |
+|---|---|---|
+| 插件存储只有进程内锁，没有跨进程锁 | 多进程应用若在多个进程中调用 `applyConfig`，清理和安装可能互相干扰 | 只在主进程初始化 `X2cPluginManager` 并应用配置；其他进程不要加载插件 |
+| `load()` 在主线程校验整个载荷的 SHA-256 并创建 ClassLoader | 插件越大首次打开越慢，大插件可能卡顿 | 控制插件体积；在可接受的时机（如入口点击前的空闲时间）提前 `load()` |
+| 冷启动时入口要等配置返回（新版本还要等下载） | 首屏插件入口可能短暂不可用 | 入口设计“加载中”状态；配置接口尽早发起 |
+| 下载只在应用进程存活时进行，没有后台调度和网络类型策略 | 大插件在移动网络下也会下载；应用退到后台被杀后下载中断（下次续传） | 由宿主决定何时调用 `applyConfig`（例如仅 Wi-Fi 时下发大插件） |
+| 宿主升级后首次启动若配置请求超时 | 超时兜底只认同一宿主版本，插件全部不可用 | 宿主升级后的首次启动尽量保证配置请求成功；入口有兜底 |
+| 只固定一个发布方公钥，载荷未加密 | 私钥泄露需要发宿主新版本更换公钥；插件代码可被反编译 | 私钥放 HSM/CI 密钥库；敏感逻辑放服务端 |
+
+### 6.5 验证覆盖现状
+
+当前自动化与真机验证的范围有限，生产前建议在目标设备上补充：
+
+- 真机：仅在 LG LM-V600 与 OPPO（Android API 37）上跑过完整链路，尚未覆盖 minSdk 附近版本、主流厂商矩阵、32 位设备；
+- `LayoutInflater` 差分测试已具备，但尚未在真机上运行；
+- 未在开启 R8 的宿主 fixture 上回归，未验证具体加固产品；
+- AGP 兼容矩阵代表版本需联网获取 Gradle 发行版后完整运行；AGP 9 暂不支持。
+
+## 7. 用 AI 助手接入
 
 安装 Skill 后使用 [AI 接入提示词](AI_PROMPTS.md) 中的模板，覆盖评估、新建插件、存量页面迁移、
 宿主接入、发布流水线、报错排查和 X2C 升级。

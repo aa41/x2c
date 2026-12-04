@@ -770,16 +770,24 @@ JVM 单元测试统一为 JUnit 4（各模块 `test` 及 `lifecycleTest`、`runt
 - 进程死亡/冷恢复：插件未加载时容器关闭并上报，宿主在服务端配置返回、插件加载后重新路由；
 - 扩展真机/API/OEM/R8 矩阵。
 
+- 插件存储跨进程文件锁（当前仅进程内锁，多进程应用只能在主进程应用配置）；
+
 ### P1：资源与 UI
 
 - 评估 `<merge>`、vector/ripple/nine-patch，并继续扩充 include 差分用例；
 - 增加标准 inflater 差分测试；
 - 生产级 Coil/Glide adapter、磁盘缓存、离线占位和证书策略；
 - AndroidX/Fragment/AppCompat 以独立适配层进入，不污染原生基线。
+- 载荷摘要校验移出主线程（在应用配置时完成并缓存校验结果），降低 `load()` 首次打开耗时；
+- 构建期检测需要 core library 脱糖的 API（`java.time` 等，minApi < 26）；
+- 宿主中转能力：为通知/Deep Link/`PendingIntent` 提供“等待配置与加载后再启动插件页”的标准 API；
+- 可选的声明 `configChanges` 的容器 Profile，让插件页面按需自行处理旋转等配置变化。
 
 ### P2：纵深防御与运维
 
 - AES-GCM envelope encryption + Android Keystore；
+- 多发布方公钥（当前/下一把）与轮换策略；
+- 下载调度与网络类型策略（后台续传、仅 Wi-Fi 下发大插件）；
 - 服务端 capability catalog 和自动兼容矩阵；
 - ~~下载磁盘配额、清理和观测~~、~~插件安装/启动/组件/图片统一事件与错误码~~：见 PLUGIN_DELIVERY；
 - 端到端 tracing（跨宿主业务链路的 trace id 串联）。

@@ -126,6 +126,40 @@ The component runtime uses one fixed reflected registry bootstrap, then generate
 constructors and routing. Describe it as “zero per-component creation reflection,” not absolute zero
 reflection. AndroidX/AppCompat/FragmentActivity/Material component inheritance is not yet supported.
 
+## Runtime boundaries not caught at build time
+
+State these during planning; they compile but behave differently from native Android:
+
+- Containers declare only `launchMode` and `theme`: no `configChanges`, `windowSoftInputMode`,
+  `taskAffinity`, `excludeFromRecents`. Rotation, night mode, font scale and locale changes always
+  recreate plugin Activities; `onConfigurationChanged` is not called for them. Persist state in
+  `onSaveInstanceState`; set soft-input mode and orientation at runtime.
+- A plugin Activity's `getComponentName()` is not a manifest component, so `PackageManager`
+  lookups fail and `instanceof AppCompatActivity/FragmentActivity` checks fail. Third-party SDKs get
+  `getContainerActivity()`.
+- Notifications, widgets, deep links and `PendingIntent`s that target plugin pages finish
+  immediately on a cold start before the configuration result and `load()`. Route them through a
+  host trampoline that waits for loading. Recents restore after process death also returns to host
+  UI without the plugin's saved state.
+- Plugin-first class loading: a library packaged in both host and plugin yields two copies with
+  separate static state (SDK singletons look "uninitialized"). Shared SDKs and usually Kotlin stdlib
+  are host-provided and `compileOnly` in the plugin.
+- Plugin D8 performs no core-library desugaring; `java.time` and similar APIs crash below API 26
+  even when the host enables coreLibraryDesugaring. This is not detected at build time.
+- The plugin store has only in-process locking: initialize `X2cPluginManager` and apply
+  configuration in the main process only.
+- `load()` verifies the full payload digest and creates the ClassLoader on the main thread; payload
+  size directly affects first-open latency.
+- Downloads run only while the process is alive and have no network-type policy; the host decides
+  when to call `applyConfig`.
+- No resource qualifiers means no resource-driven dark mode, localization or density variants in
+  plugin UI; choose resources in code or keep such screens in the host.
+- One pinned publisher key and unencrypted payloads: key compromise requires a host release.
+
+Verified so far on two physical devices only (LG LM-V600; OPPO, API 37); the LayoutInflater
+differential harness exists but has not yet run on a device; no R8-enabled host fixture or specific
+hardening product has been verified. Report these as "not verified" rather than implying coverage.
+
 ## Compatibility claim
 
 The build plugin supports the tested public API range AGP 3.5.x–8.x. Gradle/JDK requirements still
