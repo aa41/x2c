@@ -10,8 +10,7 @@ fixture 的全部 framework 布局分别用系统 `LayoutInflater` 和 X2C 生�
 仅切换第三个 Demo 的 XML2Java：构建时追加 `-Px2c.normal.enable=true`；省略或设为 false 使用系统资源。两个动态插件的生成模式不受该参数影响。
 
 API 工作台区分两种 inflate 契约：系统路径和生成路径都会根据显式父容器创建对应 LayoutParams，保留根
-margin/gravity 等属性；系统 `attach=true` 返回父容器，生成路径返回实际新增的 child。测试按公开差异断言，
-不把返回值伪装成完全相同。普通 Activity 还会解析一个独立的 Manifest theme 属性，证明 normal 模式不读取
+margin/gravity 等属性；两条路径与 `LayoutInflater` 一致：`attach=true` 返回父容器，`attach=false` 返回新建的根 View。普通 Activity 还会解析一个独立的 Manifest theme 属性，证明 normal 模式不读取
 源码中可能保留的插件 `themeKey`。
 
 首页三个入口：

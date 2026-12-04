@@ -138,9 +138,7 @@ public final class NormalDemoActivity extends Activity {
               p.getChildCount() == 1
                   && p.getChildAt(0).getLayoutParams() instanceof LinearLayout.LayoutParams,
               "attached parent params");
-          require(
-              returned == (res.isSystemResources() ? p : p.getChildAt(0)),
-              "documented return value");
+          require(returned == p, "returns the parent like LayoutInflater");
         });
     test(
         "host native merge",

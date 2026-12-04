@@ -586,6 +586,10 @@ public final class X2C {
         return inflate(context, moduleName, layoutId, parent, parent != null);
     }
 
+    /**
+     * Matches {@link LayoutInflater#inflate(int, ViewGroup, boolean)}: when the new view is attached
+     * the parent is returned, otherwise the inflated root view.
+     */
     private static View attach(View view, ViewGroup parent, boolean attachToRoot) {
         if (parent != null && attachToRoot) {
             ViewGroup.LayoutParams params = view.getLayoutParams();
@@ -594,6 +598,7 @@ public final class X2C {
             } else {
                 parent.addView(view, params);
             }
+            return parent;
         }
         return view;
     }

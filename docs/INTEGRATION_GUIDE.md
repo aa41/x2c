@@ -414,7 +414,6 @@ x2c-plugin-v2
 | 不支持资源 qualifier（`values-night`、`values-en`、`drawable-xxhdpi` 等） | 插件 UI 不能靠资源目录实现深色模式、多语言、多密度适配 | 在代码中根据 `uiMode`/`Locale` 选择不同的资源名，或把这类页面留在宿主 |
 | 不支持插件自带 theme/style/styleable、vector/ripple/9-patch/动画 drawable | 点击水波纹、矢量图标、九宫格背景需要换实现 | 用 selector/shape 组合、位图走 CDN，或引用宿主资源 |
 | 自定义 View 构造时拿不到真实 `AttributeSet` | 依赖 `obtainStyledAttributes` 初始化的自定义 View 无法直接接入 | 改为 setter 契约（`customViewsFile`） |
-| `X2cResources.inflate(..., attachToRoot=true)` 返回新增的子 View，而系统 `LayoutInflater` 返回父容器 | 直接替换系统调用时取到的对象不同 | 统一使用 `attachToRoot=false` 再手动 `addView`，或按返回值语义调整 |
 | 插件位图只能走 CDN，由宿主图片加载器加载 | 无网/弱网时插件图片不显示 | 宿主加载器提供占位图和磁盘缓存 |
 
 ### 6.3 类加载、依赖与构建

@@ -235,7 +235,7 @@ generated drawable 也必须完全在插件资源模型内闭合。
 - `X2cResources.setContentView(Activity, layoutName)`；
 - `getView(Context, layoutName)`；
 - `inflate(Context, layoutName, parent)`；
-- `inflate(Context, layoutName, parent, attachToRoot)`。
+- `inflate(Context, layoutName, parent, attachToRoot)`：返回值与 `LayoutInflater` 一致，挂载时返回父容器，否则返回新建根 View。
 
 本地 `<include layout="@layout/name">` 在编译期展开并检测循环。规则与 `LayoutInflater` 对齐：include 的
 `id`/`visibility` 覆盖根 View；只有同时给出 width/height 时才整组采用 include-site LayoutParams，否则
