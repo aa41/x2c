@@ -58,6 +58,11 @@ public final class X2cPluginManager {
         void onResult(PluginRepository.SyncResult result);
     }
 
+    /** Receives whether a plugin became loadable, on the main thread. */
+    public interface ReadinessCallback {
+        void onResult(boolean loadable);
+    }
+
     /** Cancels outstanding downloads of one {@link #applyConfig} call. Partial files are kept. */
     public interface Cancelable {
         void cancel();
@@ -101,6 +106,8 @@ public final class X2cPluginManager {
         }
     });
     private final Map<String, LoadedPlugin> loaded = new HashMap<String, LoadedPlugin>();
+    /** Main-thread-only waiters for {@link #awaitLoadable}. */
+    private final List<Waiter> waiters = new ArrayList<Waiter>();
 
     private X2cPluginManager(Application application, PluginRepository.Config config) {
         this.application = application;
@@ -120,6 +127,10 @@ public final class X2cPluginManager {
             instance = new X2cPluginManager(application, config);
             return instance;
         }
+    }
+
+    public static boolean isInitialized() {
+        return instance != null;
     }
 
     public static X2cPluginManager get() {
@@ -173,6 +184,7 @@ public final class X2cPluginManager {
                 mainHandler.post(new Runnable() {
                     @Override public void run() {
                         callback.onResult(result);
+                        notifyWaiters();
                     }
                 });
             }
@@ -190,7 +202,69 @@ public final class X2cPluginManager {
      * upgrade it activates nothing. Has no effect once {@link #applyConfig} produced a result.
      */
     public List<String> applyTimeoutFallback() {
-        return repository.applyTimeoutFallback();
+        List<String> activated = repository.applyTimeoutFallback();
+        mainHandler.post(new Runnable() {
+            @Override public void run() {
+                notifyWaiters();
+            }
+        });
+        return activated;
+    }
+
+    /** True once the configuration for this process (or its timeout fallback) is applied. */
+    public boolean isConfigured() {
+        return repository.isConfigured();
+    }
+
+    /**
+     * Main thread. Reports whether {@code pluginId} is loadable once the configuration result is
+     * known, or {@code false} after {@code timeoutMs}. Answers immediately when the plugin is
+     * already loadable or the configuration is known and does not name it.
+     */
+    public void awaitLoadable(String pluginId, long timeoutMs, final ReadinessCallback callback) {
+        Objects.requireNonNull(pluginId, "pluginId");
+        Objects.requireNonNull(callback, "callback");
+        requireMainThread("awaitLoadable");
+        if (isLoadable(pluginId) || isConfigured() || timeoutMs <= 0) {
+            callback.onResult(isLoadable(pluginId));
+            return;
+        }
+        final Waiter waiter = new Waiter(pluginId, callback);
+        waiter.timeout = new Runnable() {
+            @Override public void run() {
+                if (waiters.remove(waiter)) callback.onResult(false);
+            }
+        };
+        waiters.add(waiter);
+        mainHandler.postDelayed(waiter.timeout, timeoutMs);
+    }
+
+    private void notifyWaiters() {
+        if (!isConfigured() || waiters.isEmpty()) return;
+        List<Waiter> ready = new ArrayList<Waiter>(waiters);
+        waiters.clear();
+        for (Waiter waiter : ready) {
+            mainHandler.removeCallbacks(waiter.timeout);
+            waiter.callback.onResult(isLoadable(waiter.pluginId));
+        }
+    }
+
+    private static void requireMainThread(String method) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            throw new IllegalStateException("X2cPluginManager." + method
+                    + " must run on the main thread");
+        }
+    }
+
+    private static final class Waiter {
+        final String pluginId;
+        final ReadinessCallback callback;
+        Runnable timeout;
+
+        Waiter(String pluginId, ReadinessCallback callback) {
+            this.pluginId = pluginId;
+            this.callback = callback;
+        }
     }
 
     /** Whether {@link #load} may succeed for {@code pluginId} in this process. */

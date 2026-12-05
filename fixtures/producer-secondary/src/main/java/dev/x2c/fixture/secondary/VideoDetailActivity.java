@@ -15,6 +15,7 @@ import dev.x2c.runtime.X2cResources;
 // Rotation is handled in place so playback is never interrupted by an Activity rebuild.
 @X2cPluginActivity(
     themeKey = "video.home.light.v1",
+    route = "/video/detail",
     configChanges = {
       PluginConfigChange.ORIENTATION,
       PluginConfigChange.SCREEN_SIZE,

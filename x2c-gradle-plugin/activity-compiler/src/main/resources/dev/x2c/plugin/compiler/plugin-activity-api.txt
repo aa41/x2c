@@ -1,4 +1,4 @@
-# Plugin Activity API proxy table (runtime ABI 7).
+# Plugin Activity API proxy table (runtime ABI 8).
 #
 # Any android.app.Activity instance method that plugin bytecode calls on a plugin Activity, or that
 # a plugin Activity overrides, must be listed here; everything else fails the build.

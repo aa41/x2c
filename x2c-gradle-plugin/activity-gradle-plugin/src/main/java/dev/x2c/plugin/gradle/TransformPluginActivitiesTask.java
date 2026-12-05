@@ -151,7 +151,8 @@ public abstract class TransformPluginActivitiesTask extends DefaultTask {
                 if (change > 0) json.append(", ");
                 json.append('"').append(activity.configChanges.get(change)).append('"');
             }
-            json.append("]}");
+            json.append("], \"route\": \"").append(escape(activity.route))
+                    .append("\", \"entry\": ").append(activity.entry).append('}');
             if (index + 1 < result.activities.size()) json.append(',');
             json.append('\n');
         }

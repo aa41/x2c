@@ -140,8 +140,13 @@ also runs for system back.
 4. `load(pluginId)` on the main thread re-verifies the payload, creates one independent
    `PluginClassLoader`, installs the generated component registry and registers the entry resource
    module. Do not hand-roll these steps when the manager is available.
-5. Launch through `PluginActivityManager`. Same-plugin explicit component Intents are routed by the
-   delegate; cross-plugin launches must name the target `pluginId` explicitly.
+5. Open pages with `X2cRouter`: plugin Activities declare `@X2cPluginActivity(route = "/detail",
+   entry = true|false)` (routes unique per plugin, at most one entry); callers use
+   `X2cRouter.open(context, "x2c://<pluginId>/<route>?k=v", options)`, which checks configuration,
+   optionally waits (`waitForReadyMs`), loads, resolves the route and reports failures through the
+   callback and `x2c.router.open`. Hosts register `x2c://host/<route>` pages with
+   `registerHostRoute` so plugins never name host classes; interceptors handle login/degradation.
+   Same-plugin explicit Intents keep working; `PluginActivityManager` remains for class-name launches.
 6. Forward `X2cMonitor` events to the host crash/analytics pipeline and aggregate failures by
    `pluginId + versionCode + errorCode`; the server uses that to roll back or disable.
 
@@ -162,12 +167,9 @@ for (ServerPlugin item : response.plugins) {
 }
 X2cPluginManager.get().applyConfig(specs, result -> refreshPluginEntrances());
 
-// Main thread, before routing into a plugin
-if (X2cPluginManager.get().isLoadable("com.example.feature")) {
-    X2cPluginManager.get().load("com.example.feature");
-    PluginActivityManager.startActivity(
-            context, "com.example.feature", "com.example.feature.HomeActivity");
-}
+// Any thread: opens the plugin's entry page (or "/route"), loading it when needed
+X2cRouter.open(context, "x2c://com.example.feature", X2cRouter.Options.builder()
+        .waitForReadyMs(3000).callback(routeCallback).build());
 ```
 
 Initialize the manager and apply configuration in the main process only (the store has no

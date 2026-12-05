@@ -4,6 +4,7 @@ import android.app.Application;
 import android.util.Log;
 import dev.x2c.runtime.PluginHostConfig;
 import dev.x2c.runtime.X2C;
+import dev.x2c.plugin.runtime.X2cRouter;
 import dev.x2c.runtime.X2cImages;
 
 /** Installs the dynamic payload before any Activity can be instantiated. */
@@ -30,6 +31,9 @@ public final class HostApplication extends Application {
                                     R.style.HostPluginTranslucent)
                             .build());
             X2cImages.setLoader(new VerifiedHttpImageLoader());
+            // Host pages that plugins may open by route (x2c://host/...).
+            X2cRouter.registerHostRoute("/home", MainActivity.class);
+            X2cRouter.registerHostRoute("/normal", dev.x2c.fixture.normal.NormalDemoActivity.class);
             // Server-driven delivery: plugins become loadable once the configuration result arrives.
             DynamicLibraryLoader.start(this);
         } catch (Throwable error) {

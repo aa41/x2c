@@ -18,6 +18,12 @@ tasks.withType<JavaCompile>().configureEach {
 
 dependencies {
     compileOnly(files("$androidSdkDirectory/platforms/android-36/android.jar"))
+    testImplementation("junit:junit:4.13.2")
+}
+
+tasks.test {
+    useJUnit()
+    testLogging { events("failed"); exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
 }
 
 publishing {

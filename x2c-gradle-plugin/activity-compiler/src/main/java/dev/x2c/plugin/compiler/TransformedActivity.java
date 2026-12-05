@@ -17,6 +17,10 @@ public final class TransformedActivity implements Comparable<TransformedActivity
     public final List<String> configChanges;
     /** Matching {@code ActivityInfo.CONFIG_*} mask. */
     public final int configChangesMask;
+    /** Normalized route path ({@code /a/b}) or "" when the Activity has no route. */
+    public final String route;
+    /** The plugin's default page for {@code x2c://<pluginId>}. */
+    public final boolean entry;
 
     /** Mirrors dev.x2c.plugin.api.PluginConfigChange; the compiler has no runtime dependency. */
     static final Map<String, Integer> CONFIG_CHANGE_MASKS = configChangeMasks();
@@ -29,6 +33,12 @@ public final class TransformedActivity implements Comparable<TransformedActivity
     TransformedActivity(
             String internalName, String launchMode, String themeKey, String windowProfile,
             List<String> configChanges) {
+        this(internalName, launchMode, themeKey, windowProfile, configChanges, "", false);
+    }
+
+    TransformedActivity(
+            String internalName, String launchMode, String themeKey, String windowProfile,
+            List<String> configChanges, String route, boolean entry) {
         this.internalName = Objects.requireNonNull(internalName, "internalName");
         this.className = internalName.replace('/', '.');
         this.launchMode = Objects.requireNonNull(launchMode, "launchMode");
@@ -45,6 +55,20 @@ public final class TransformedActivity implements Comparable<TransformedActivity
         }
         this.configChanges = Collections.unmodifiableList(new java.util.ArrayList<String>(configChanges));
         this.configChangesMask = mask;
+        this.route = normalizeRoute(route, className);
+        this.entry = entry;
+    }
+
+    /** Mirrors dev.x2c.plugin.api.PluginRoutes#normalizePath. */
+    static String normalizeRoute(String route, String className) {
+        String value = route == null ? "" : route.trim();
+        if (value.isEmpty() || value.equals("/")) return "";
+        if (value.endsWith("/")) value = value.substring(0, value.length() - 1);
+        if (!value.matches("(/[A-Za-z0-9_-]+)+")) {
+            throw new IllegalStateException("Invalid @X2cPluginActivity route \"" + route + "\" on "
+                    + className + " (expected /segment[/segment...], segments [A-Za-z0-9_-])");
+        }
+        return value;
     }
 
     /** Container family key: config-handling Activities use a separate container pool. */

@@ -225,6 +225,11 @@ public final class PluginRepository {
         }
     }
 
+    /** True once {@link #applyConfig} or {@link #applyTimeoutFallback} produced a result. */
+    public synchronized boolean isConfigured() {
+        return active != null;
+    }
+
     /** Whether the configuration (or timeout fallback) for this process allows {@code pluginId}. */
     public synchronized boolean isActive(String pluginId) {
         return active != null && active.containsKey(pluginId);

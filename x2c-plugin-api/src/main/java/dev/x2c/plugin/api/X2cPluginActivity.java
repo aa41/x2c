@@ -29,4 +29,13 @@ public @interface X2cPluginActivity {
      * screens: {@code {ORIENTATION, SCREEN_SIZE, SMALLEST_SCREEN_SIZE, SCREEN_LAYOUT}}.
      */
     PluginConfigChange[] configChanges() default {};
+
+    /**
+     * Route path opened through {@code X2cRouter}, for example {@code "/detail"}; unique within the
+     * plugin. Empty means the Activity is only reachable by class name.
+     */
+    String route() default "";
+
+    /** The plugin's default page, opened by {@code x2c://<pluginId>} without a path. At most one. */
+    boolean entry() default false;
 }

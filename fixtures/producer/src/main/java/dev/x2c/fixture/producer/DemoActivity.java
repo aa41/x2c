@@ -12,7 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Capability lab: individual XML examples, executable assertions and component navigation. */
-@X2cPluginActivity(themeKey = "layout.showcase.light.v1")
+@X2cPluginActivity(themeKey = "layout.showcase.light.v1", route = "/lab", entry = true)
 public final class DemoActivity extends BusinessBaseActivity {
   private X2cResources res;
   private LinearLayout body;

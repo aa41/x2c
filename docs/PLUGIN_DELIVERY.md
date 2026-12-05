@@ -44,11 +44,9 @@ X2cPluginManager.get().applyConfig(specs, result -> {
 // 仅当配置请求明确超时
 X2cPluginManager.get().applyTimeoutFallback();
 
-// 主线程，进入插件前
-if (X2cPluginManager.get().isLoadable(pluginId)) {
-    X2cPluginManager.get().load(pluginId);
-    PluginActivityManager.startActivity(context, pluginId, "com.example.HomeActivity");
-}
+// 打开插件页面（任意线程）：按需加载，路由由插件注解声明，见接入指南 3.4
+X2cRouter.open(context, "x2c://" + pluginId + "/home", X2cRouter.Options.builder()
+        .waitForReadyMs(3000).callback(callback).build());
 ```
 
 `load()` 会重新校验已安装载荷的签名与摘要、创建独立 `PluginClassLoader`、安装组件注册表，并在配置了
@@ -116,12 +114,14 @@ X2cMonitor.report(X2cEvent.builder("biz.checkout.open").success()
 | `x2c.plugin.container.restore` | 系统恢复插件页面时插件不可用，容器已关闭 |
 | `x2c.activity.unsupported_api` | 工具类通过 `Activity` 类型调用了代理表之外的 API |
 | `x2c.image.load` | 插件图片加载失败 |
+| `x2c.router.open` | 路由打开结果（target、path、耗时、失败错误码） |
 
 失败事件的 `errorCode`（`X2cEvent.ErrorCodes`）：`CONFIG_INVALID`、`NOT_CONFIGURED`、
 `HOST_VERSION_CHANGED`、`SIGNATURE_INVALID`、`ABI_MISMATCH`、`DOWNGRADE_REJECTED`、`VERSION_REUSED`、
 `DOWNLOAD_HTTP`、`DOWNLOAD_IO`、`DOWNLOAD_TIMEOUT`、`DOWNLOAD_CANCELLED`、`DIGEST_MISMATCH`、
 `PAYLOAD_TOO_LARGE`、`DISK_QUOTA`、`DISK_SPACE`、`INSTALL_IO`、`INSTALLED_PAYLOAD_INVALID`、`LOAD_FAILED`、
-`CONTAINER_RESTORE_FAILED`、`UNSUPPORTED_ACTIVITY_API`、`IMAGE_LOAD_FAILED`。服务端可以按
+`CONTAINER_RESTORE_FAILED`、`UNSUPPORTED_ACTIVITY_API`、`IMAGE_LOAD_FAILED`、`ROUTE_INVALID`、
+`ROUTE_NOT_FOUND`、`ROUTE_INTERCEPTED`、`ROUTE_WAIT_TIMEOUT`、`ROUTE_LAUNCH_FAILED`。服务端可以按
 `pluginId + versionCode + errorCode` 聚合，作为回滚和停用的依据。
 
 ## 底层接口

@@ -56,7 +56,7 @@ public final class ActivityJarTransformerSelfTest {
     }
 
     @Test public void runtimeAbiIsCurrent() {
-        require(ActivityJarTransformer.CURRENT_RUNTIME_ABI == 7,
+        require(ActivityJarTransformer.CURRENT_RUNTIME_ABI == 8,
                 "Activity runtime ABI must be bumped when the host/plugin bridge changes");
     }
 
@@ -175,7 +175,8 @@ public final class ActivityJarTransformerSelfTest {
                             @Override public void visitMethodInsn(int opcode, String owner,
                                     String method, String desc, boolean isInterface) {
                                 if ("dev/x2c/plugin/api/PluginActivityInfo".equals(owner)
-                                        && desc.endsWith("PluginWindowProfile;I)V")) {
+                                        && desc.endsWith(
+                                                "PluginWindowProfile;ILjava/lang/String;Z)V")) {
                                     emitted[0] = true;
                                 }
                             }
@@ -202,6 +203,88 @@ public final class ActivityJarTransformerSelfTest {
         }
         expectFailure(unknown, root.resolve("config-unknown-output.jar"),
                 "Unknown @X2cPluginActivity configChanges value GRAMMATICAL_GENDER");
+    }
+
+    @Test public void recordsRoutesAndRejectsInvalidRouteTables() throws Exception {
+        Path input = root.resolve("routes.jar");
+        try (JarOutputStream jar = new JarOutputStream(
+                new BufferedOutputStream(new FileOutputStream(input.toFile())))) {
+            add(jar, "sample/Home.class", routeActivity("sample/Home", "/home/", true));
+            add(jar, "sample/Detail.class", routeActivity("sample/Detail", "/order/detail", false));
+            add(jar, "sample/Hidden.class", routeActivity("sample/Hidden", null, false));
+        }
+        Path output = root.resolve("routes-output.jar");
+        ActivityTransformResult transformed = new ActivityJarTransformer().transform(
+                input.toFile(), output.toFile(), "sample.plugin");
+        Map<String, TransformedActivity> byName = new HashMap<String, TransformedActivity>();
+        for (TransformedActivity activity : transformed.activities) {
+            byName.put(activity.className, activity);
+        }
+        require(byName.get("sample.Home").route.equals("/home") && byName.get("sample.Home").entry,
+                "Entry route must be normalized and recorded");
+        require(byName.get("sample.Detail").route.equals("/order/detail")
+                        && !byName.get("sample.Detail").entry, "Route must be recorded");
+        require(byName.get("sample.Hidden").route.isEmpty(), "Unrouted Activity keeps empty route");
+        final boolean[] emitted = {false};
+        new org.objectweb.asm.ClassReader(readJar(output.toFile()).get(
+                "dev/x2c/generated/plugin/ComponentRegistry.class")).accept(
+                new org.objectweb.asm.ClassVisitor(Opcodes.ASM9) {
+                    @Override public MethodVisitor visitMethod(int access, String name,
+                            String descriptor, String signature, String[] exceptions) {
+                        return new MethodVisitor(Opcodes.ASM9) {
+                            @Override public void visitMethodInsn(int opcode, String owner,
+                                    String method, String desc, boolean isInterface) {
+                                if ("dev/x2c/plugin/api/PluginActivityInfo".equals(owner)
+                                        && desc.endsWith("ILjava/lang/String;Z)V")) {
+                                    emitted[0] = true;
+                                }
+                            }
+                        };
+                    }
+                }, 0);
+        require(emitted[0], "Registry must construct PluginActivityInfo with route and entry");
+
+        expectRouteFailure("routes-duplicate", "Duplicate plugin route /same",
+                routeActivity("sample/A", "/same", false), routeActivity("sample/B", "/same/", false));
+        expectRouteFailure("routes-entries", "More than one entry Activity",
+                routeActivity("sample/A", "/a", true), routeActivity("sample/B", "/b", true));
+        expectRouteFailure("routes-invalid", "Invalid @X2cPluginActivity route",
+                routeActivity("sample/A", "detail", false));
+    }
+
+    private static void expectRouteFailure(String label, String message, byte[]... activities)
+            throws Exception {
+        Path input = root.resolve(label + ".jar");
+        try (JarOutputStream jar = new JarOutputStream(
+                new BufferedOutputStream(new FileOutputStream(input.toFile())))) {
+            for (byte[] activity : activities) {
+                add(jar, new org.objectweb.asm.ClassReader(activity).getClassName() + ".class",
+                        activity);
+            }
+        }
+        expectFailure(input, root.resolve(label + "-output.jar"), message);
+    }
+
+    private static byte[] routeActivity(String name, String route, boolean entry) {
+        ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL,
+                name, null, "android/app/Activity", null);
+        AnnotationVisitor annotation = writer.visitAnnotation(
+                "Ldev/x2c/plugin/api/X2cPluginActivity;", false);
+        if (route != null) annotation.visit("route", route);
+        if (entry) annotation.visit("entry", Boolean.TRUE);
+        annotation.visitEnd();
+        MethodVisitor constructor = writer.visitMethod(
+                Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        constructor.visitCode();
+        constructor.visitVarInsn(Opcodes.ALOAD, 0);
+        constructor.visitMethodInsn(
+                Opcodes.INVOKESPECIAL, "android/app/Activity", "<init>", "()V", false);
+        constructor.visitInsn(Opcodes.RETURN);
+        constructor.visitMaxs(0, 0);
+        constructor.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
     }
 
     private static byte[] configActivity(String name, String... changes) {

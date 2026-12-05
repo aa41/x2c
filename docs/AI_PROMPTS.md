@@ -51,7 +51,7 @@ python3 <x2c 仓库>/scripts/install-x2c-skill.py \
 ```text
 使用 x2c-android-integration skill，在 <项目根目录> 新建插件模块 <:feature-xxx>：
 - pluginId = <com.example.xxx>，generatedPackage = <com.example.xxx.generated>
-- 页面：<页面列表，如 XxxHomeActivity（standard）、XxxDetailActivity（singleTop，半透明）>
+- 页面：<页面列表，如 XxxHomeActivity（standard，route=/home，entry）、XxxDetailActivity（singleTop，半透明，route=/detail）>
 - themeKey：<如 xxx.home.light.v1>；共享 BaseActivity：<:business-base 的类名 / 无>
 - 位图：<有/无>；自定义 View：<有/无>
 
@@ -98,7 +98,8 @@ python3 <x2c 仓库>/scripts/install-x2c-skill.py \
    X2cPluginManager.initialize（需要时实现基于 <网络库> 的 PluginDownloader）。
 3. 在配置接口回调中把插件条目转成 PluginSpec 并调用 applyConfig；仅在请求明确超时时调用
    applyTimeoutFallback。配置返回前插件入口保持不可用。
-4. 入口处 isLoadable + load + PluginActivityManager.startActivity，失败走 <兜底方案>。
+4. 插件入口统一用 X2cRouter.open("x2c://<pluginId>/<route>")，onFailed 走 <兜底方案>；插件需要打开的
+   宿主页面用 X2cRouter.registerHostRoute 注册；需要时添加登录等拦截器。
 5. 补充 R8 keep（插件调用的宿主 API 与三方库）和资源保留（inferredHostResources、按名称访问的 style）。
 6. 构建 release（开启混淆）并汇报；设备验证只在我确认后进行：冷启动、覆盖安装升级、
    杀进程后从最近任务恢复。

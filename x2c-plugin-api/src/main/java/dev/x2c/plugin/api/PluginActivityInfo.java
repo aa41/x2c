@@ -10,6 +10,10 @@ public final class PluginActivityInfo {
     public final PluginWindowProfile windowProfile;
     /** {@link PluginConfigChange} mask handled by the Activity itself; 0 means recreate. */
     public final int configChanges;
+    /** Normalized route path, or "" when the Activity has no route. */
+    public final String route;
+    /** True for the plugin's default page. */
+    public final boolean entry;
 
     public PluginActivityInfo(
             String className, PluginLaunchMode launchMode, String themeKey) {
@@ -30,6 +34,19 @@ public final class PluginActivityInfo {
             String themeKey,
             PluginWindowProfile windowProfile,
             int configChanges) {
+        this(className, launchMode, themeKey, windowProfile, configChanges, "", false);
+    }
+
+    public PluginActivityInfo(
+            String className,
+            PluginLaunchMode launchMode,
+            String themeKey,
+            PluginWindowProfile windowProfile,
+            int configChanges,
+            String route,
+            boolean entry) {
+        this.route = PluginRoutes.normalizePath(route);
+        this.entry = entry;
         if ((configChanges & ~PluginConfigChange.ALL_MASK) != 0) {
             throw new IllegalArgumentException("Unsupported configChanges mask: 0x"
                     + Integer.toHexString(configChanges));

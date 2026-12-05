@@ -71,6 +71,8 @@ public final class PluginActivityManager {
                     "Plugin declares more than 128 Activities, exceeding the host container pool");
         }
         Set<String> names = new HashSet<String>();
+        Set<String> routes = new HashSet<String>();
+        boolean hasEntry = false;
         int[][] familyLaunchModeCounts = new int[
                 ContainerFamily.values().length][PluginLaunchMode.values().length];
         for (PluginActivityInfo activity : activities) {
@@ -92,6 +94,17 @@ public final class PluginActivityManager {
             if (!activity.themeKey.isEmpty()) {
                 PluginThemeRegistry.validateThemeKey(activity.themeKey);
             }
+            if (!activity.route.isEmpty() && !routes.add(activity.route)) {
+                throw new IllegalStateException(
+                        "Plugin Activity registry contains duplicate route: " + activity.route);
+            }
+            if (activity.entry) {
+                if (hasEntry) {
+                    throw new IllegalStateException(
+                            "Plugin Activity registry declares more than one entry Activity");
+                }
+                hasEntry = true;
+            }
             if (!names.add(className)) {
                 throw new IllegalStateException(
                         "Plugin Activity registry contains duplicate metadata: " + className);
@@ -107,7 +120,9 @@ public final class PluginActivityManager {
                     || activity.launchMode != lookup.launchMode
                     || !activity.themeKey.equals(lookup.themeKey)
                     || activity.windowProfile != lookup.windowProfile
-                    || activity.configChanges != lookup.configChanges) {
+                    || activity.configChanges != lookup.configChanges
+                    || !activity.route.equals(lookup.route)
+                    || activity.entry != lookup.entry) {
                 throw new IllegalStateException(
                         "Plugin Activity registry returned inconsistent metadata for "
                                 + className);
@@ -396,10 +411,28 @@ public final class PluginActivityManager {
         return value;
     }
 
+    /** True when the plugin's components are installed in this process. */
+    static boolean isInstalled(String pluginId) {
+        synchronized (LOCK) {
+            return PLUGINS.containsKey(pluginId);
+        }
+    }
+
+    /**
+     * Activity class for a normalized route path ("" selects the entry Activity), or null when the
+     * installed plugin declares no such route.
+     */
+    static String resolveRoute(String pluginId, String path) {
+        InstalledPlugin installed = requirePlugin(pluginId);
+        return path.isEmpty() ? installed.entryClassName : installed.routes.get(path);
+    }
+
     private static final class InstalledPlugin {
         final ClassLoader classLoader;
         final PluginActivityRegistry registry;
         final Map<String, PluginActivityInfo> activities;
+        final Map<String, String> routes;
+        final String entryClassName;
 
         InstalledPlugin(
                 ClassLoader classLoader,
@@ -409,10 +442,16 @@ public final class PluginActivityManager {
             this.registry = registry;
             Map<String, PluginActivityInfo> byName =
                     new LinkedHashMap<String, PluginActivityInfo>();
+            Map<String, String> byRoute = new LinkedHashMap<String, String>();
+            String entry = null;
             for (PluginActivityInfo activity : activityInfos) {
                 byName.put(activity.className, activity);
+                if (!activity.route.isEmpty()) byRoute.put(activity.route, activity.className);
+                if (activity.entry) entry = activity.className;
             }
             this.activities = Collections.unmodifiableMap(byName);
+            this.routes = Collections.unmodifiableMap(byRoute);
+            this.entryClassName = entry;
         }
 
         PluginActivityInfo requireInfo(String className) {

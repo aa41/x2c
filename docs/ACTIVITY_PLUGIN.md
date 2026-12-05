@@ -112,7 +112,7 @@ Android/Java 平台包强制 parent-first，避免 singleton 与类型身份分�
 
 插件宿主在真实 `Application.onCreate` 或加固 SDK 确认环境就绪后调用
 `X2C.init(application, PluginHostConfig)`；它同时初始化基础 runtime 并一次性解析宿主拥有的
-Activity 主题表。组件 runtime ABI 7 的 Application、主题、Window Profile 与代码身份契约见
+Activity 主题表。组件 runtime ABI 8 的 Application、主题、Window Profile 与代码身份契约见
 [HOST_APPLICATION_CONTRACT](HOST_APPLICATION_CONTRACT.md)。插件安装器、generated `X2cModule`、Activity 和资源访问只验证宿主已经
 初始化，不再重复绑定 Context/ClassLoader。每个插件 module 的 Provider/Layout registry 在首次 load 时
 初始化一次，并缓存业务 anchor class 到 module 的映射；后续 `X2C.resources(Activity.class)` 不再执行
@@ -232,7 +232,8 @@ compileSdk 时新增的 Activity 方法也会受检。`:x2c-plugin-runtime:activ
 
 fixture 组件矩阵实际覆盖：宿主→插件、同插件普通显式 `Intent`、插件→插件 Result、跨两个
 `PluginClassLoader`、插件→宿主，以及 standard/singleTop/singleTask/singleInstance 与 `onNewIntent`。跨插件时使用
-`PluginActivityManager.startActivity(...)` 明确给出目标 pluginId；同插件显式 Intent 会由 delegate
+`X2cRouter.open(context, "x2c://<pluginId>/<route>")`（或 `PluginActivityManager.startActivity(...)` 明确给出目标
+pluginId 与类名）；插件打开宿主页面使用宿主注册的 `x2c://host/<route>`；同插件显式 Intent 会由 delegate
 自动识别并路由。`scripts/verify-plugin-showcases.sh` 可在连接设备上从冷启动自动执行完整链路。
 
 Java 不能 override 的 final Activity API 由 transformer 改写到 receiver-aware 静态 bridge。bridge 运行时

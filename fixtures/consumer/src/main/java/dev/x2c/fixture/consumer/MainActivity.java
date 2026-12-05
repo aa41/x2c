@@ -11,7 +11,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import dev.x2c.fixture.businessbase.BusinessBaseActivity;
 import dev.x2c.fixture.normal.NormalDemoActivity;
-import dev.x2c.plugin.runtime.PluginActivityManager;
+import dev.x2c.plugin.runtime.X2cRouter;
 
 /** One APK, three independently navigable demo experiences. */
 public final class MainActivity extends BusinessBaseActivity {
@@ -35,11 +35,7 @@ public final class MainActivity extends BusinessBaseActivity {
         "全能力实验室",
         "53 种 framework View · 布局属性 · 自定义 View\n资源、图片与宿主引用 · 四大组件",
         0xFF5865D8,
-        () ->
-            PluginActivityManager.startActivity(
-                this,
-                DynamicLibraryLoader.LAYOUT_PLUGIN_ID,
-                DynamicLibraryLoader.LAYOUT_ACTIVITY_CLASS),
+        () -> X2cRouter.open(this, "x2c://" + DynamicLibraryLoader.LAYOUT_PLUGIN_ID, null, routeFailure),
         false));
     pluginCards.add(card(
         page,
@@ -48,10 +44,9 @@ public final class MainActivity extends BusinessBaseActivity {
         "推荐与分区 · 搜索 · 本地视频播放\n点赞、收藏、评论、关注与观看历史",
         0xFFFB7299,
         () ->
-            PluginActivityManager.startActivity(
-                this,
-                DynamicLibraryLoader.COMPONENT_PLUGIN_ID,
-                "dev.x2c.fixture.secondary.VideoHomeActivity"),
+            X2cRouter.open(
+                this, "x2c://" + DynamicLibraryLoader.COMPONENT_PLUGIN_ID + "/video", null,
+                routeFailure),
         false));
     card(
         page,
@@ -84,6 +79,21 @@ public final class MainActivity extends BusinessBaseActivity {
     DynamicLibraryLoader.removeListener(renderPluginState);
     super.onDestroy();
   }
+
+  /** Shows why a route could not be opened instead of failing silently. */
+  private final X2cRouter.Callback routeFailure =
+      new X2cRouter.Callback() {
+        @Override
+        public void onOpened(X2cRouter.Request request) {}
+
+        @Override
+        public void onFailed(X2cRouter.Request request, String errorCode, Throwable error) {
+          android.widget.Toast.makeText(
+                  MainActivity.this, "无法打开 " + request + "：" + errorCode,
+                  android.widget.Toast.LENGTH_LONG)
+              .show();
+        }
+      };
 
   private TextView status;
   private final java.util.List<View> pluginCards = new java.util.ArrayList<>();

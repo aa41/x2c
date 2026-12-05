@@ -26,7 +26,7 @@ import org.objectweb.asm.Opcodes;
 /** Converts annotated Android components and emits one direct-constructor component factory. */
 public final class ActivityJarTransformer {
     /** Host/plugin bytecode protocol emitted by this compiler. */
-    public static final int CURRENT_RUNTIME_ABI = 7;
+    public static final int CURRENT_RUNTIME_ABI = 8;
 
     public static final String REGISTRY_CLASS_NAME =
             "dev.x2c.generated.plugin.ComponentRegistry";
@@ -123,7 +123,7 @@ public final class ActivityJarTransformer {
                     validateThemeKey(model);
                     activities.add(new TransformedActivity(
                             model.name, model.launchMode, model.themeKey, model.windowProfile,
-                            model.configChanges));
+                            model.configChanges, model.route, model.entry));
                     break;
                 case SERVICE:
                     services.add(new TransformedComponent(model.name, null));
@@ -153,6 +153,7 @@ public final class ActivityJarTransformer {
         Collections.sort(receivers);
         Collections.sort(providers);
         validateContainerCapacity(activities);
+        validateRoutes(activities);
         if (services.size() > 8) {
             throw new IllegalStateException(
                     "Plugin declares more than 8 Services, exceeding the host container pool");
@@ -207,6 +208,8 @@ public final class ActivityJarTransformer {
                     @Override public void visit(String name, Object value) {
                         if ("authority".equals(name)) model.authority = String.valueOf(value);
                         if ("themeKey".equals(name)) model.themeKey = String.valueOf(value);
+                        if ("route".equals(name)) model.route = String.valueOf(value);
+                        if ("entry".equals(name)) model.entry = Boolean.TRUE.equals(value);
                     }
 
                     @Override public void visitEnum(String name, String descriptor, String value) {
@@ -401,6 +404,28 @@ public final class ActivityJarTransformer {
         }
     }
 
+    /** Routes are unique per plugin and at most one Activity is the entry page. */
+    private static void validateRoutes(List<TransformedActivity> activities) {
+        Map<String, String> routes = new TreeMap<String, String>();
+        String entry = null;
+        for (TransformedActivity activity : activities) {
+            if (!activity.route.isEmpty()) {
+                String previous = routes.put(activity.route, activity.className);
+                if (previous != null) {
+                    throw new IllegalStateException("Duplicate plugin route " + activity.route
+                            + " on " + previous + " and " + activity.className);
+                }
+            }
+            if (activity.entry) {
+                if (entry != null) {
+                    throw new IllegalStateException("More than one entry Activity: " + entry
+                            + " and " + activity.className);
+                }
+                entry = activity.className;
+            }
+        }
+    }
+
     private static void validateNoHostOwnedClasses(Set<String> classEntries) {
         for (String entry : classEntries) {
             if (entry.startsWith("dev/x2c/runtime/")
@@ -480,6 +505,8 @@ public final class ActivityJarTransformer {
         String themeKey = "";
         String windowProfile = "OPAQUE";
         final List<String> configChanges = new ArrayList<String>();
+        String route = "";
+        boolean entry;
         String authority;
         ComponentKind kind;
         boolean publicNoArgConstructor;

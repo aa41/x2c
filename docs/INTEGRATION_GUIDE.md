@@ -3,7 +3,7 @@
 面向业务团队的分角色接入手册。架构与原理见 [ARCHITECTURE](ARCHITECTURE.md)；用 AI 助手接入时直接使用
 [AI 接入提示词](AI_PROMPTS.md)。
 
-> 适用版本：组件 runtime ABI 7，AGP 3.5.x–8.x（暂不支持 AGP 9），minSdk 21。
+> 适用版本：组件 runtime ABI 8，AGP 3.5.x–8.x（暂不支持 AGP 9），minSdk 21。
 
 ## 0. 先判断：能不能接、用哪种模式
 
@@ -83,6 +83,10 @@ x2c {
         themeKey = "checkout.light.v1",                  // 宿主主题表中的 key，可省略用默认主题
         windowProfile = PluginWindowProfile.OPAQUE)      // OPAQUE（默认）或 TRANSLUCENT
 public final class CheckoutActivity extends BusinessBaseActivity { ... }
+
+// 路由：route 在插件内唯一，entry 标记插件默认页（x2c://<pluginId> 打开它），见 3.4
+@X2cPluginActivity(route = "/order/detail")
+public final class OrderDetailActivity extends BusinessBaseActivity { ... }
 
 // 视频、WebView、游戏等不希望旋转时重建的页面，像原生 android:configChanges 一样声明：
 @X2cPluginActivity(configChanges = {
@@ -165,7 +169,7 @@ Drawable icon = res.getDrawable(this, "host_only_icon"); // 插件未声明时�
 - 插件类实现**宿主**接口时，必须显式实现该接口的全部 default 方法；不要为带 default 方法的宿主接口写
   lambda/方法引用，也不要调用宿主接口的 static 方法或 `宿主接口.super.xxx()`。宿主与插件分别做 Java 8
   脱糖，宿主 minSdk < 24 时这些写法在任何系统版本上都会运行期报错，因此构建期会直接拦截。
-- 跨插件跳转用 `PluginActivityManager.startActivity(context, 目标pluginId, 目标类名)`；同插件内普通
+- 跨插件或回宿主用 `X2cRouter.open(this, "x2c://目标pluginId/路由")` / `"x2c://host/路由"`（见 3.4）；同插件内普通
   显式 Intent 即可。
 
 完整列表见 [ACTIVITY_PLUGIN](ACTIVITY_PLUGIN.md#当前-activity-api)。
@@ -271,24 +275,54 @@ void onPluginConfigTimeout() {          // 仅在请求明确超时后
 - 回调结果中每个插件为 `READY`（可加载）、`PENDING_RESTART`（新版本已下载，下次冷启动生效）或
   `FAILED`（看 `error.errorCode`）。
 
-### 3.4 入口与路由
+### 3.4 打开页面：X2cRouter
+
+插件页面通过路由打开，宿主不需要知道插件的类名。插件侧在注解中声明（见 2.2）：
 
 ```java
-void openCheckout(Context context) {    // 主线程
-    X2cPluginManager manager = X2cPluginManager.get();
-    if (!manager.isLoadable("com.example.checkout")) {
-        showUnavailable();               // 入口置灰或走宿主兜底页
-        return;
-    }
-    try {
-        manager.load("com.example.checkout");
-        PluginActivityManager.startActivity(context, "com.example.checkout",
-                "com.example.checkout.CheckoutActivity");
-    } catch (PluginException e) {
-        showUnavailable();               // 已自动上报 x2c.plugin.load
-    }
-}
+@X2cPluginActivity(route = "/home", entry = true)       // entry：插件默认页
+public final class CheckoutHomeActivity extends BusinessBaseActivity { ... }
+
+@X2cPluginActivity(route = "/order/detail")
+public final class OrderDetailActivity extends BusinessBaseActivity { ... }
 ```
+
+宿主（或其他插件）打开：
+
+```java
+X2cRouter.open(context, "x2c://com.example.checkout");                       // 默认页
+X2cRouter.open(context, "x2c://com.example.checkout/order/detail?orderId=42");
+
+X2cRouter.open(context, "x2c://com.example.checkout/order/detail", X2cRouter.Options.builder()
+        .extras(extras)                 // 额外参数，与 URI 查询参数同名时以它为准
+        .waitForReadyMs(3000)           // 可选：插件尚未就绪时最多等待配置结果 3 秒
+        .forResult(REQUEST_ORDER)       // 可选：context 需为 Activity
+        .callback(new X2cRouter.Callback() {
+            @Override public void onOpened(X2cRouter.Request request) { }
+            @Override public void onFailed(X2cRouter.Request request, String errorCode, Throwable error) {
+                showUnavailable();      // NOT_CONFIGURED / ROUTE_NOT_FOUND / LOAD_FAILED ...
+            }
+        })
+        .build());
+```
+
+- 打开流程：解析 URI → 拦截器 → （可选）等待配置结果 → 必要时 `load()` → 查找路由 → 启动页面。
+  所有结果在主线程回调，并上报 `x2c.router.open` 事件。可在任意线程调用。
+- 查询参数以 String 写入 Intent extras（`getStringExtra`）；需要其他类型时用 `Options.extras`。
+- 默认不等待：插件未就绪时立即回调 `NOT_CONFIGURED`。设置 `waitForReadyMs` 后，配置返回且插件可加载
+  则继续打开，超时回调 `ROUTE_WAIT_TIMEOUT`，配置已返回但不包含该插件回调 `NOT_CONFIGURED`。
+- **宿主路由**：宿主注册后，插件用路由打开宿主页面，无需知道宿主类名：
+
+  ```java
+  X2cRouter.registerHostRoute("/login", LoginActivity.class);   // Application.onCreate
+  X2cRouter.open(pluginActivity, "x2c://host/login");           // 插件内
+  ```
+- **拦截器**：`X2cRouter.addInterceptor((context, request) -> ...)` 按注册顺序执行，返回 `true` 表示已
+  处理（如跳转登录、降级到 H5/宿主页），路由随之结束并回调 `ROUTE_INTERCEPTED`；拦截器也可向
+  `request.extras` 追加参数。
+- 错误码：`ROUTE_INVALID`（URI 格式错误）、`ROUTE_NOT_FOUND`、`NOT_CONFIGURED`、`ROUTE_WAIT_TIMEOUT`、
+  `ROUTE_INTERCEPTED`、`ROUTE_LAUNCH_FAILED`，以及加载阶段的 `LOAD_FAILED`、`INSTALLED_PAYLOAD_INVALID` 等。
+- `PluginActivityManager.startActivity(context, pluginId, 类名)` 仍可用，适合已加载插件内部的精确跳转。
 
 系统从最近任务恢复插件页面而插件尚未加载时，容器会自动关闭并上报，用户回到宿主界面。
 
@@ -308,7 +342,7 @@ void openCheckout(Context context) {    // 主线程
 - [ ] 主题表覆盖所有插件 `themeKey`，窗口结构与 `windowProfile` 一致
 - [ ] 已设置 `X2cImages` 加载器和 `X2cMonitor` 监听器
 - [ ] 配置返回前插件入口不可用；超时只调用 `applyTimeoutFallback()`
-- [ ] 进入插件前 `isLoadable` + `load`；失败有兜底
+- [ ] 插件入口统一用 `X2cRouter.open`，`onFailed` 有兜底；插件需要的宿主页面已 `registerHostRoute`
 - [ ] 插件依赖的宿主 API、三方库、资源和 style 已 keep；release 包（开混淆）实测过
 - [ ] 冷启动、覆盖安装升级、杀进程后从最近任务恢复三条路径实测过
 

@@ -23,6 +23,7 @@ import dev.x2c.plugin.api.PluginLaunchMode;
 import dev.x2c.plugin.api.X2cPluginActivity;
 import dev.x2c.plugin.runtime.PluginActivity;
 import dev.x2c.plugin.runtime.PluginActivityManager;
+import dev.x2c.plugin.runtime.X2cRouter;
 import dev.x2c.runtime.X2C;
 import dev.x2c.runtime.X2cImages;
 import dev.x2c.runtime.X2cResources;
@@ -31,12 +32,10 @@ import java.io.InputStream;
 import java.util.ArrayList;
 
 /** Complete Activity/Service/Receiver/Provider showcase delivered as one independent DEX JAR. */
-@X2cPluginActivity(launchMode = PluginLaunchMode.STANDARD)
+@X2cPluginActivity(launchMode = PluginLaunchMode.STANDARD, route = "/components", entry = true)
 public final class ComponentShowcaseActivity extends BusinessBaseActivity {
     private static final int REQUEST_STANDARD = 7101;
     private static final String LAYOUT_PLUGIN_ID = "dev.x2c.fixture.layout-showcase";
-    private static final String LAYOUT_ACTIVITY = "dev.x2c.fixture.producer.DemoActivity";
-    private static final String HOST_ACTIVITY = "dev.x2c.fixture.consumer.MainActivity";
     private static final Uri PROVIDER_URI = Uri.parse(
             "content://" + ComponentProbeProvider.AUTHORITY + "/items");
 
@@ -69,14 +68,11 @@ public final class ComponentShowcaseActivity extends BusinessBaseActivity {
         bindReceiver(root);
         bindProvider(root);
         required(root, "open_layout_showcase").setOnClickListener(ignored ->
-                PluginActivityManager.startActivity(
-                        this, LAYOUT_PLUGIN_ID, LAYOUT_ACTIVITY,
-                        new Intent().putExtra(LaunchModeActivityBase.EXTRA_ORIGIN,
-                                "component showcase → layout showcase"), null));
+                X2cRouter.open(this, "x2c://" + LAYOUT_PLUGIN_ID + "/lab",
+                        origin("component showcase → layout showcase"), null));
+        // Host pages are opened by host-registered route; the plugin never names host classes.
         required(root, "open_host_activity").setOnClickListener(ignored ->
-                startActivity(new Intent().setClassName(getPackageName(), HOST_ACTIVITY)
-                        .putExtra(LaunchModeActivityBase.EXTRA_ORIGIN,
-                                "component plugin → host")));
+                X2cRouter.open(this, "x2c://host/home", origin("component plugin → host"), null));
         required(root, "close_component_showcase").setOnClickListener(ignored -> finish());
         renderSummary("dashboard onCreate");
     }
@@ -291,5 +287,11 @@ public final class ComponentShowcaseActivity extends BusinessBaseActivity {
         int count;
         while ((count = input.read(buffer)) >= 0) output.write(buffer, 0, count);
         return output.toString("UTF-8");
+    }
+
+    private static Bundle origin(String value) {
+        Bundle extras = new Bundle();
+        extras.putString(LaunchModeActivityBase.EXTRA_ORIGIN, value);
+        return extras;
     }
 }

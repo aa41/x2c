@@ -37,6 +37,11 @@ public final class X2cEvent {
         public static final String CONTAINER_RESTORE_FAILED = "CONTAINER_RESTORE_FAILED";
         public static final String UNSUPPORTED_ACTIVITY_API = "UNSUPPORTED_ACTIVITY_API";
         public static final String IMAGE_LOAD_FAILED = "IMAGE_LOAD_FAILED";
+        public static final String ROUTE_INVALID = "ROUTE_INVALID";
+        public static final String ROUTE_NOT_FOUND = "ROUTE_NOT_FOUND";
+        public static final String ROUTE_INTERCEPTED = "ROUTE_INTERCEPTED";
+        public static final String ROUTE_WAIT_TIMEOUT = "ROUTE_WAIT_TIMEOUT";
+        public static final String ROUTE_LAUNCH_FAILED = "ROUTE_LAUNCH_FAILED";
 
         private ErrorCodes() {}
     }
