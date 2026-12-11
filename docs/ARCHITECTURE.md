@@ -75,7 +75,7 @@ X2C 的核心目标不是复刻完整 Android resource table，而是在一个�
 |---|---|
 | `fixtures/business-base` | 同一业务 BaseActivity 在宿主保持 `Activity` 根、在插件复制后转换为 `PluginActivity`；analytics 验证宿主 fallback |
 | `fixtures/producer` | 完整 layout/resources/image 示例，也支持 plugin/normal 双模式构建 |
-| `fixtures/producer-secondary` | 四种 Activity launchMode 与 Service/Receiver/Provider 示例 |
+| `fixtures/producer-secondary` | 四种 Activity launchMode 与 Service/Receiver/Provider 示例；随载荷下发的 JNI so 探针（预编译产物由 `scripts/build-fixture-native.sh` 重建） |
 | `fixtures/consumer` | 两个独立 PluginClassLoader、签名安装、组件路由与跨插件测试宿主 |
 | `fixtures/normal-library` | 标准 AAR 基线 |
 
@@ -129,15 +129,16 @@ resource scan
   → ASM component transform
   → activity-plugin.jar
   → D8
+  → native library 收集与 ELF 校验（jniLibs / x2c.nativeLibraryDirectories）
   → codegen-dex.jar
 ```
 
-最终 `codegen-dex.jar` 只能包含一个 `classes.dex`。它不能包含：
+最终 `codegen-dex.jar` 包含一个 `classes.dex`，以及可选的 `lib/<abi>/lib*.so`（见 6.5）。它不能包含：
 
 - `res/` 或 `resources.arsc`；
 - Android Manifest；
 - bitmap 原文件；
-- native library、Java resources 或 assets；
+- Java resources 或 assets；
 - `android.R` 之外的业务 `R/R$*`；
 - 宿主 X2C runtime/API/base/loader 的副本。
 
@@ -158,10 +159,11 @@ normal 模式保留 AGP/AAPT2 资源流水线：
 |---|---|---|
 | `codegen.jar` | JVM `.class` | 构建中间物、静态审计和 D8 输入 |
 | `activity-plugin.jar` | 已完成组件转换的 JVM `.class` | 最终 D8 输入、组件审计边界 |
-| `codegen-dex.jar` | 单个 `classes.dex` | Android 动态加载发布物 |
+| `codegen-dex.jar` | 单个 `classes.dex` 与可选的 `lib/<abi>/lib*.so` | Android 动态加载发布物 |
 | `*.aar` | class、res、Manifest 和资源表 | normal 模式标准 Android library |
 | `report.json` | 资源模式、符号、布局、asset 等 | 构建审计 |
 | `activities.json` | 组件、依赖闭包、ownership、digest | 组件审计和 descriptor 输入 |
+| `native-libs.json` | 每个 so 的 ABI、大小、SHA-256、段对齐和 `DT_NEEDED` | native 审计 |
 
 ### 4.5 确定性与配置缓存
 
@@ -401,7 +403,9 @@ payloadSha256
 6. 写入任何动态代码前先将文件标记只读；
 7. 流式写入、同步计算 SHA-256、`fsync`；
 8. 摘要一致后原子 rename 为正式 payload；
-9. 持久化最高已接受版本和 digest。
+9. 载荷带 `lib/` 时，把当前进程 ABI 的 so 解压到同一版本目录（同样先只读再写）；没有可用 ABI 则删除
+   载荷并拒绝安装；
+10. 持久化最高已接受版本和 digest。
 
 任一异常会删除临时文件并拒绝安装。安装器使用进程级锁串行化版本检查、文件替换和持久化。
 
@@ -451,6 +455,37 @@ X2cResources resources = X2C.resources(PluginActivityClass.class);
 后续同 anchor 访问命中缓存。每个已加载 JAR 必须具有唯一 `generatedPackage/moduleName`，重复名称直接失败。
 
 当前反射边界是“一次 bootstrap reflection”，不是任意业务组件热路径反射。
+
+### 6.5 Native 库
+
+Android 只能从文件加载 so，因此 so 不做任何内存化或编码处理，而是作为签名载荷的普通条目下发：
+
+```text
+codegen-dex.jar
+  classes.dex
+  lib/arm64-v8a/libcodec.so        ← payload SHA-256 与 RSA 签名覆盖整个 JAR
+  lib/armeabi-v7a/libcodec.so
+
+files/x2c-plugins/<pluginId>/<versionCode>-<versionName>/
+  payload.dex.jar
+  lib/<进程 ABI>/libcodec.so       ← 安装时解压，只读
+```
+
+- **ABI 选择**：`NativeAbis.ofProcess()` 按进程位数取 `Build.SUPPORTED_*_BIT_ABIS`，宿主自身的主 ABI
+  优先。取的是进程 ABI 而不是设备 ABI：只带 32 位 so 的宿主在 64 位设备上是 32 位进程。
+- **信任锚是载荷摘要**：`lib/` 目录不单独签名。每次打开插件，在校验载荷 SHA-256 之后把已解压文件与
+  载荷条目逐字节比对；缺失、可写或内容不同的文件从载荷重新解压，载荷未列出的文件被删除。
+- **加载路径**：解压目录作为 `PluginClassLoader` 的 `librarySearchPath`。插件类调用
+  `System.loadLibrary` 时由该 ClassLoader 的 `findLibrary` 解析，so 进入该 ClassLoader 自己的链接
+  命名空间；同目录的依赖 so 由 linker 通过 `DT_NEEDED` 解析。宿主 APK 的 so 对它不可见。
+- **只读**：解压文件与 DEX 一样在写入前即设为只读，满足 Android 17（targetSdk 37）对 native 动态加载
+  文件必须只读的要求。
+- **条目白名单**：只接受 `lib/<abi>/lib*.so`，其余 `lib/` 条目（子目录、`..`、非 so 文件）使安装失败，
+  解压不会写出库目录之外。
+- **生命周期**：so 随 ClassLoader 存活，不卸载、不热替换；新版本与 DEX 一样在下次冷启动生效。
+
+构建期由 `NativeLibraryVerifier` 保证进入载荷的 so 在目标 ABI 上可加载（ELF 架构、16 KB 段对齐、
+`DT_NEEDED` 只指向同载荷 so 或 NDK 公开系统库），并拒绝“有 native 方法却没有 so”的载荷。
 
 ## 7. Android 组件插件化
 
@@ -622,6 +657,7 @@ R8 无法看到服务端后发插件的引用。只配置 `-dontobfuscate` 不�
 - runtime ABI equality；
 - downgrade 和 versionCode 内容复用保护；
 - app-private、预先只读、fsync、atomic rename；
+- native so 随载荷签名下发，按进程 ABI 解压为只读文件，每次加载前与已校验载荷比对；
 - pluginId/authority/classloader/metadata 严格校验；
 - runtime/API/base 包 parent-first 且禁止进入 payload；
 - 宿主组件容器非导出；
@@ -680,7 +716,9 @@ DEX JAR
 - 未声明 ID、未知 View/tag/attribute、非法 enum/value；
 - plugin bitmap 缺少不可变 asset lock；
 - `R/R$*`、TypedArray/styleable、动态资源 API 泄漏；
-- 不安全 Manifest、资源 AAR、assets/JNI/Java resources；
+- 不安全 Manifest、资源 AAR、依赖 AAR 自带的 assets/JNI/Java resources；
+- 插件 so 的 ABI 目录或 ELF 架构不符、64 位 so 未按 16 KB 对齐、依赖了未打包的非系统库；
+  声明了 native 方法却没有打包任何 so；
 - AndroidX/AppCompat/Material 或不能闭合的组件继承链；
 - 插件 Activity 调用 Activity API 代理表之外的方法，或重写容器不转发的回调；
 - 插件依赖宿主接口的 Java 8 default/static 方法（继承未实现的 default、为其写 lambda、调用 static 或
@@ -695,6 +733,7 @@ DEX JAR
 - publisher signature、payload digest、runtime ABI 不匹配；
 - downgrade 或相同 versionCode 不同内容；
 - app-private 目录/只读/fsync/rename 失败；
+- 载荷的 so 没有当前进程可加载的 ABI，或 `lib/` 下存在非 `lib/<abi>/lib*.so` 条目；
 - registry metadata、ClassLoader 或 authority 不一致；
 - 同进程重复 pluginId。
 
@@ -703,6 +742,7 @@ DEX JAR
 - 插件引用的宿主 class/member 不存在；
 - 宿主混淆/裁剪破坏动态 ABI；
 - 调用当前协议不支持的系统 API 等价语义；
+- 插件 so 内部崩溃（native 崩溃直接终止进程，无法在 Java 层拦截或上报）；
 - 业务错误使用 synthetic ID 调用宿主 Resources；
 - 插件 module 名称冲突或使用错误 ClassLoader 的 bootstrap。
 
@@ -739,17 +779,19 @@ bash ./scripts/verify-plugin-showcases.sh
 ```
 
 JVM 单元测试统一为 JUnit 4（各模块 `test` 及 `lifecycleTest`、`runtimeCoreTest`、`activityApiPolicyTest`），
-`verify.sh` 通过 `scripts/junit-summary.py` 汇总 JUnit XML，任一用例失败或没有用例运行即失败。当前 129 个用例：
+`verify.sh` 通过 `scripts/junit-summary.py` 汇总 JUnit XML，任一用例失败或没有用例运行即失败。当前 149 个用例：
 
 | 套件 | 用例 | 覆盖 |
 |---|---:|---|
-| `ResourceCompilerSelfTest` | 60 | 解析、AAPT2 文本规则、R2/host ID、多 layout、View/LayoutParams/custom view、values/drawable、bitmap lock、fail-closed |
-| `ActivityJarTransformerSelfTest` | 16 | 组件基类转换、final API bridge、方法引用、Activity API 代理表、依赖闭包、direct registry |
+| `ResourceCompilerSelfTest` | 64 | 解析、AAPT2 文本规则、R2/host ID、多 layout、View/LayoutParams/custom view、values/drawable、bitmap lock、fail-closed |
+| `ActivityJarTransformerSelfTest` | 18 | 组件基类转换、final API bridge、方法引用、Activity API 代理表、依赖闭包、direct registry |
 | `DesugaringBoundaryVerifierSelfTest` | 11 | 宿主接口 default/static/lambda/super 调用的脱糖边界 |
-| `PluginRepositorySelfTest` | 10 | 下发：配置门禁、续传、篡改、超时、降级/签名/ABI、配额、清理、兜底（本地 HTTP 服务端） |
+| `NativeLibraryVerifierSelfTest` | 5 | 插件 so：ABI/ELF 架构、16 KB 对齐、`DT_NEEDED` 白名单、目录布局、native 方法必须有 so（合成 ELF，无需 NDK） |
+| `PluginRepositorySelfTest` | 12 | 下发：配置门禁、续传、篡改、超时、降级/签名/ABI、配额、清理、兜底（本地 HTTP 服务端）；so 按进程 ABI 解压、篡改恢复与拒绝 |
 | `ActivityLifecycleRegistryTest` / `X2cImagesTest` | 12 / 7 | 生命周期回调身份与顺序（API 21/28/29/35）、图片请求生命周期（Android doubles） |
-| `PluginSlotAllocatorTest` / `ActivityApiPolicyTest` | 8 / 1 | slot 分配与进程死亡恢复；代理表与 runtime、compileSdk 一致性 |
+| `PluginSlotAllocatorTest` / `ActivityApiPolicyTest` | 10 / 1 | slot 分配与进程死亡恢复；代理表与 runtime、compileSdk 一致性 |
 | `PluginHostConfigTest` / `PluginDescriptorSelfTest` | 3 / 1 | 主题表契约；descriptor canonical bytes 与签名 |
+| `PluginRoutesTest` | 5 | 路由解析与匹配 |
 
 构建与设备验证：
 
@@ -792,6 +834,7 @@ JVM 单元测试统一为 JUnit 4（各模块 `test` 及 `lifecycleTest`、`runt
 - AES-GCM envelope encryption + Android Keystore；
 - 多发布方公钥（当前/下一把）与轮换策略；
 - 下载调度与网络类型策略（后台续传、仅 Wi-Fi 下发大插件）；
+- so 按 ABI 独立下发（descriptor 绑定各 ABI 摘要，只下载当前进程 ABI），以及依赖 AAR 自带 so 的收集；
 - 服务端 capability catalog 和自动兼容矩阵；
 - ~~下载磁盘配额、清理和观测~~、~~插件安装/启动/组件/图片统一事件与错误码~~：见 PLUGIN_DELIVERY；
 - 端到端 tracing（跨宿主业务链路的 trace id 串联）。

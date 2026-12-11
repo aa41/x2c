@@ -1,16 +1,21 @@
 package dev.x2c.gradle;
 
+import com.google.gson.GsonBuilder;
+import dev.x2c.compiler.NativeLibraryVerifier;
 import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
@@ -59,8 +64,20 @@ public abstract class DexJarTask extends DefaultTask {
     @Input
     public abstract Property<Boolean> getPluginMode();
 
+    /** Directories laid out as {@code <abi>/lib*.so}; packaged as {@code lib/<abi>/} entries. */
+    @InputFiles
+    @PathSensitive(PathSensitivity.RELATIVE)
+    public abstract ConfigurableFileCollection getNativeLibraryDirectories();
+
+    @Input
+    public abstract Property<Boolean> getRequireNative16KbAlignment();
+
     @OutputFile
     public abstract RegularFileProperty getOutputJar();
+
+    /** Lists every packaged native library with its ABI, size, digest and dependencies. */
+    @OutputFile
+    public abstract RegularFileProperty getNativeReportFile();
 
     @TaskAction
     public void dex() throws IOException {
@@ -69,11 +86,17 @@ public abstract class DexJarTask extends DefaultTask {
                     "x2c<Variant>DexJar requires x2c.pluginMode=true. "
                             + "Normal integration mode must publish and consume the AAR.");
         }
+        List<NativeLibraryVerifier.Library> nativeLibraries;
         try {
             dev.x2c.compiler.DesugaringBoundaryVerifier.verify(
                     getInputJar().get().getAsFile(),
                     getClasspath().getFiles(),
                     getBootClasspath().getFiles());
+            nativeLibraries = NativeLibraryVerifier.collect(
+                    getNativeLibraryDirectories().getFiles(),
+                    getRequireNative16KbAlignment().get());
+            NativeLibraryVerifier.requireLibrariesForNativeMethods(
+                    getInputJar().get().getAsFile(), nativeLibraries);
         } catch (dev.x2c.compiler.ResourceCompilationException error) {
             throw new GradleException(error.getMessage(), error);
         }
@@ -122,7 +145,37 @@ public abstract class DexJarTask extends DefaultTask {
             jar.putNextEntry(entry);
             Files.copy(dex, jar);
             jar.closeEntry();
+            // The host extracts these for its process ABI; the payload digest covers them.
+            for (NativeLibraryVerifier.Library library : nativeLibraries) {
+                JarEntry nativeEntry = new JarEntry(library.entryName());
+                nativeEntry.setTime(0L);
+                jar.putNextEntry(nativeEntry);
+                Files.copy(library.file.toPath(), jar);
+                jar.closeEntry();
+            }
         }
+        writeNativeReport(nativeLibraries);
+    }
+
+    private void writeNativeReport(List<NativeLibraryVerifier.Library> libraries)
+            throws IOException {
+        List<Map<String, Object>> entries = new ArrayList<Map<String, Object>>();
+        for (NativeLibraryVerifier.Library library : libraries) {
+            Map<String, Object> entry = new LinkedHashMap<String, Object>();
+            entry.put("abi", library.abi);
+            entry.put("name", library.name);
+            entry.put("size", library.size);
+            entry.put("sha256", library.sha256);
+            entry.put("loadAlignment", library.loadAlignment);
+            entry.put("needed", library.needed);
+            entries.add(entry);
+        }
+        Map<String, Object> report = new LinkedHashMap<String, Object>();
+        report.put("nativeLibraries", entries);
+        File file = getNativeReportFile().get().getAsFile();
+        Files.createDirectories(file.toPath().getParent());
+        Files.write(file.toPath(), (new GsonBuilder().setPrettyPrinting().create().toJson(report)
+                + "\n").getBytes(StandardCharsets.UTF_8));
     }
 
     private static void runD8(List<String> arguments) throws IOException {

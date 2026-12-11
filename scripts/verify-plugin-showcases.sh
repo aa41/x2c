@@ -148,6 +148,10 @@ tap "ORDERED"
 expect "ordered result=PASS"
 tap "运行 CRUD / call / batch / observer / file"
 expect "Provider CRUD/call/batch/file=PASS"
+# JNI libraries delivered inside the plugin payload: loaded through the plugin ClassLoader, the
+# sibling library resolved by the linker, and a JNI callback into a plugin-only class.
+tap "加载 so 并调用 JNI"
+expect "Native so=PASS"
 home
 
 echo "[2/4] Plugin video community"

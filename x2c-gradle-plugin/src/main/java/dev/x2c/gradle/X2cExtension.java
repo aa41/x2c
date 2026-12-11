@@ -1,5 +1,6 @@
 package dev.x2c.gradle;
 
+import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.Property;
 
@@ -27,4 +28,16 @@ public abstract class X2cExtension {
 
     /** Minimum Android API used by the explicit DEX JAR task. */
     public abstract Property<Integer> getMinApi();
+
+    /**
+     * Extra directories laid out as {@code <abi>/lib*.so} to package into the plugin payload, such
+     * as CMake outputs. The variant's {@code jniLibs} source directories are always included.
+     */
+    public abstract ConfigurableFileCollection getNativeLibraryDirectories();
+
+    /**
+     * Rejects 64-bit plugin native libraries that are not aligned for 16 KB pages. Defaults to true;
+     * a library that fails this check cannot be loaded on 16 KB devices.
+     */
+    public abstract Property<Boolean> getRequireNative16KbAlignment();
 }

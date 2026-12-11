@@ -40,7 +40,8 @@ python3 <x2c 仓库>/scripts/install-x2c-skill.py \
 要求：
 1. 运行 Skill 的 preflight（--mode plugin --host-module <:app>），列出阻塞项和证据。
 2. 扫描该模块：AndroidX/AppCompat/Fragment/Material 依赖、Manifest 组件、R/TypedArray/getIdentifier
-   用法、不支持的资源（theme/style/styleable/vector/ripple/9-patch/qualifier）、native/assets、
+   用法、不支持的资源（theme/style/styleable/vector/ripple/9-patch/qualifier）、assets、依赖 AAR 自带的 so
+   与插件自有 so 的 ABI/16 KB 对齐/依赖（见接入指南 2.7）、
    Activity API 代理表之外的调用和重写（含 onBackPressed 在 Android 16 的适配）。
 3. 输出：可直接接入 / 需改造（逐项列出改造点和工作量）/ 不建议（原因），以及建议留在宿主的部分。
 不要修改任何文件。

@@ -3,7 +3,7 @@
 面向业务团队的分角色接入手册。架构与原理见 [ARCHITECTURE](ARCHITECTURE.md)；用 AI 助手接入时直接使用
 [AI 接入提示词](AI_PROMPTS.md)。
 
-> 适用版本：组件 runtime ABI 8，AGP 3.5.x–8.x（暂不支持 AGP 9），minSdk 21。
+> 适用版本：组件 runtime ABI 9，AGP 3.5.x–8.x（暂不支持 AGP 9），minSdk 21。
 
 ## 0. 先判断：能不能接、用哪种模式
 
@@ -20,7 +20,7 @@
   locale/night/density 等 qualifier（View 上的 `style=`、`?android:attr/...` 和 `<ripple>` 已支持，见 2.3）；
 - 插件 Manifest 中声明组件、权限或被系统冷启动的 intent-filter；
 - 热更新替换已加载的插件（新版本在下次冷启动生效）；
-- native so、assets、Java resources。
+- assets、Java resources，以及依赖 AAR 自带的 so（插件模块自己的 so 已支持，见 2.7）。
 
 不支持的输入一律**构建失败**并给出原因，不会生成“能编过但运行错”的产物。构建期无法发现的限制
 （多进程、库脱糖等）以及插件页面的使用规范（不直接调用三方 SDK、不作为冷启动入口）集中列在 [第 6 章](#6-已知限制与坑点)，接入前务必通读。
@@ -193,6 +193,47 @@ Drawable icon = res.getDrawable(this, "host_only_icon"); // 插件未声明时�
 - [ ] 插件代码不直接调用三方 SDK，统一经宿主封装的接口
 - [ ] `x2cBuildRelease` 通过，`activities.json` 中组件、ABI、themeKey、windowProfile 正确
 - [ ] 把 `inferredHostResources` 和插件调用的宿主类清单交给宿主（用于资源保留和混淆 keep）
+- [ ] 有 so 时：`native-libs.json` 中 ABI 覆盖目标宿主的进程 ABI，`System.loadLibrary` 只在用到时调用
+
+### 2.7 Native so（JNI）
+
+插件可以自带 so，随 DEX 一起打进 `codegen-dex.jar` 的 `lib/<abi>/`，由同一份签名和 SHA-256 保护。
+宿主安装时把**当前进程 ABI** 的 so 解压到插件版本目录（只读），插件代码照常调用：
+
+```java
+final class Codec {
+    static { System.loadLibrary("codec"); }   // 必须由插件自己的类调用
+    static native int decode(byte[] input);
+}
+```
+
+so 的来源（构建时自动收集）：
+
+- 插件模块的 `src/<sourceSet>/jniLibs/<abi>/lib*.so`；
+- `x2c.nativeLibraryDirectories.from(...)` 指定的目录（布局同样是 `<abi>/lib*.so`，例如 CMake 产物）。
+
+构建期校验，不满足即失败：
+
+| 规则 | 原因 |
+|---|---|
+| ABI 目录只能是 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64`、`riscv64`，且 ELF 架构与目录一致 | 装得上但加载不了的 so 不允许进入载荷 |
+| 64 位 so 的 `PT_LOAD` 必须按 16 KB 对齐（NDK r28+ 默认满足） | 否则在 16 KB 页设备（Android 15+）上加载失败；确需放行时 `x2c.requireNative16KbAlignment.set(false)` |
+| `DT_NEEDED` 只能是同一 ABI 下一起打包的 so，或 NDK 公开系统库（`libc`、`liblog`、`libandroid` 等） | 插件 so 位于插件 ClassLoader 自己的链接命名空间，看不到宿主 APK 里的 so |
+| 类里声明了 `native` 方法但载荷没有任何 so | 这种方法永远无法绑定 |
+| 依赖 AAR 自带 `jni/` | 暂不支持；把 so 放进插件模块的 `jniLibs` |
+
+使用约束：
+
+- **进程 ABI 决定加载哪一份。** 宿主 APK 只带 32 位 so 时，64 位手机上进程也是 32 位，插件必须带
+  `armeabi-v7a`。没有可用 ABI 时安装失败（`NATIVE_ABI_UNSUPPORTED`），不会装上再崩。
+- **按需加载。** native 崩溃会直接杀掉宿主进程，Java 层捕获不到。不要在插件入口类或 `Application`
+  阶段加载 so，只在真正用到的页面加载。
+- **不依赖宿主 so，也不要与宿主重名。** 需要 `libc++_shared.so` 时插件自带一份。
+- **不热替换。** 与 DEX 一致，新版本 so 在下次冷启动生效。
+- `System.loadLibrary` 只在插件的 so 目录和系统库中查找；宿主里的 ReLinker、SoLoader 等封装找不到
+  插件 so。
+
+报告：`build/reports/x2c/release/native-libs.json` 列出每个 so 的 ABI、大小、SHA-256、对齐和依赖。
 
 ---
 
@@ -440,6 +481,11 @@ x2c-plugin-v2
 | `DOWNLOAD_TIMEOUT` / `DOWNLOAD_IO` / `DOWNLOAD_HTTP` | 网络或 CDN 问题 | 未完成文件会在下次 `applyConfig` 时续传；必要时调整超时配置 |
 | `DISK_QUOTA` / `DISK_SPACE` / `PAYLOAD_TOO_LARGE` | 存储或大小限制 | 按产品调整 `PluginRepository.Config` |
 | `LOAD_FAILED` | 组件注册、主题校验或宿主依赖缺失 | 看异常原因；常见为 themeKey 未注册、宿主类被混淆 |
+| 构建：`Plugin native library ... was not built for <abi>` / `aligned to 4096 bytes` / `depends on libxxx.so` | so 放错 ABI 目录、未按 16 KB 对齐，或依赖了宿主/未打包的 so | 按 2.7 的规则重新编译或补齐依赖 |
+| 构建：`declare native methods but the payload packages no native library` | 有 `native` 方法但没有 so | 把 so 放进 `jniLibs/<abi>/` 或配置 `x2c.nativeLibraryDirectories` |
+| `NATIVE_ABI_UNSUPPORTED` | 载荷里没有当前进程 ABI 的 so（常见：宿主是 32 位进程，插件只带 `arm64-v8a`） | 插件补齐对应 ABI；服务端按宿主 ABI 下发 |
+| `NATIVE_LIBRARY_INVALID` | 载荷 `lib/` 下有不是 `lib/<abi>/lib*.so` 的条目 | 只用 X2C 构建产物，不要手工改 JAR |
+| `UnsatisfiedLinkError: ... couldn't find "libxxx.so"` | 由宿主类调用了 `loadLibrary`，或 so 不在该插件载荷里 | 在插件自己的类里调用；核对 `native-libs.json` |
 | `ClassNotFoundException` / `NoSuchMethodError`（插件运行中） | 宿主缺少插件依赖的类/方法，或被 R8 移除 | 补 keep；服务端版本区间排除不兼容宿主 |
 | 返回键直接退出插件页面 | Android 16 + targetSdk 36 不再回调 `onBackPressed()` | 按 2.4 注册 `OnBackInvokedCallback` |
 | 宿主资源找不到 | 资源被压缩删除或名称不符 | `tools:keep` 或静态引用；核对 `inferredHostResources` |
@@ -484,13 +530,15 @@ x2c-plugin-v2
 | 宿主开启 coreLibraryDesugaring 时，插件 D8 **不做库脱糖** | 插件调用 `java.time`、部分 `java.util.stream` 等 API 时，在 Android 8.0 以下设备运行期崩溃；**目前构建期不会报错** | 插件避免这些 API，或只在 API 26+ 分支中使用 |
 | 宿主 R8 看不到插件的调用 | 插件依赖的宿主类/方法/资源被裁剪后运行期才报 `NoSuchMethodError` 等 | 按 3.5 补 keep，并用开启混淆的 release 包实测 |
 | ClassLoader 不是安全沙箱 | 插件与宿主同进程同 UID，拥有宿主全部权限和数据访问能力 | 只下发受信发布方签名的插件；插件代码与宿主代码同等审查 |
+| 插件 so 的崩溃是 native 崩溃 | 直接杀掉宿主进程，`X2cMonitor` 收不到任何事件；so 有问题时每次打开该页面都会崩 | 宿主的 native 崩溃平台按 so 名/路径（`files/x2c-plugins/<pluginId>/...`）归因到插件版本，作为服务端回滚依据；so 按需加载 |
+| 一个 so 在进程内只能被一个 ClassLoader 加载 | 两个插件带同名 so 各自加载自己的副本，互不共享状态；与宿主同名时容易混淆崩溃归因 | so 名带上业务前缀，保证全应用唯一 |
 
 ### 6.4 下发与运行
 
 | 坑点 | 影响 | 建议 |
 |---|---|---|
 | 插件存储只有进程内锁，没有跨进程锁 | 多进程应用若在多个进程中调用 `applyConfig`，清理和安装可能互相干扰 | 只在主进程初始化 `X2cPluginManager` 并应用配置；其他进程不要加载插件 |
-| `load()` 在主线程校验整个载荷的 SHA-256 并创建 ClassLoader | 插件越大首次打开越慢，大插件可能卡顿 | 控制插件体积；在可接受的时机（如入口点击前的空闲时间）提前 `load()` |
+| `load()` 在主线程校验整个载荷的 SHA-256 并创建 ClassLoader；带 so 时还会把已解压的 so 与载荷逐字节比对 | 插件越大首次打开越慢，大插件可能卡顿；所有 ABI 的 so 都在同一个载荷里，下载量随 ABI 数量增长 | 控制插件体积；只打包宿主实际使用的 ABI；在可接受的时机（如入口点击前的空闲时间）提前 `load()` |
 | 冷启动时入口要等配置返回（新版本还要等下载） | 首屏插件入口可能短暂不可用 | 入口设计“加载中”状态；配置接口尽早发起 |
 | 下载只在应用进程存活时进行，没有后台调度和网络类型策略 | 大插件在移动网络下也会下载；应用退到后台被杀后下载中断（下次续传） | 由宿主决定何时调用 `applyConfig`（例如仅 Wi-Fi 时下发大插件） |
 | 宿主升级后首次启动若配置请求超时 | 超时兜底只认同一宿主版本，插件全部不可用 | 宿主升级后的首次启动尽量保证配置请求成功；入口有兜底 |
@@ -502,6 +550,8 @@ x2c-plugin-v2
 
 - 真机：仅在 LG LM-V600 与 OPPO（Android API 37）上跑过完整链路，尚未覆盖 minSdk 附近版本、主流厂商矩阵、32 位设备；
 - `LayoutInflater` 差分测试已具备，但尚未在真机上运行；
+- 插件 native so：仅在 arm64 模拟器（Android API 30，4 KB 页）上验证过解压、加载、so 间依赖和 JNI 回调；
+  尚未在真机、32 位宿主进程、16 KB 页设备以及 targetSdk 37（native 动态加载文件必须只读）下验证；
 - 未在开启 R8 的宿主 fixture 上回归，未验证具体加固产品；
 - AGP 兼容矩阵代表版本需联网获取 Gradle 发行版后完整运行；AGP 9 暂不支持。
 

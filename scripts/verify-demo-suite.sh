@@ -14,9 +14,25 @@ task_layout_component_report="$task_root/fixtures/producer/build/reports/x2c/rel
 task_showcase_component_report="$task_root/fixtures/producer-secondary/build/reports/x2c/release/activities.json"
 task_tmp=$(mktemp -d)
 trap 'rm -rf "$task_tmp"' EXIT
+# The component showcase delivers its JNI libraries inside the signed payload; the layout showcase
+# stays code-only, and the host APK itself must not carry any native library.
+task_native_entries=classes.dex
+for task_abi in arm64-v8a armeabi-v7a x86 x86_64; do
+    for task_library in math probe; do
+        task_native_entries+=$'\n'"lib/$task_abi/libx2c_native_$task_library.so"
+    done
+done
+if unzip -Z1 "$task_apk" | rg -q '^lib/'; then
+    echo "Host APK must not package native libraries; the probe has to come from the plugin" >&2
+    exit 1
+fi
 for task_payload in x2c-layout-showcase x2c-component-showcase; do
     unzip -p "$task_apk" "assets/$task_payload/codegen-dex.jar" > "$task_tmp/$task_payload.jar"
-    [[ $(unzip -Z1 "$task_tmp/$task_payload.jar") == classes.dex ]]
+    if [[ "$task_payload" == x2c-component-showcase ]]; then
+        [[ $(unzip -Z1 "$task_tmp/$task_payload.jar") == "$task_native_entries" ]]
+    else
+        [[ $(unzip -Z1 "$task_tmp/$task_payload.jar") == classes.dex ]]
+    fi
     unzip -p "$task_tmp/$task_payload.jar" classes.dex | strings > "$task_tmp/$task_payload.classes"
     unzip -p "$task_apk" "assets/$task_payload/codegen-dex.descriptor" > "$task_tmp/$task_payload.descriptor"
     task_payload_abi=$(sed -n '5p' "$task_tmp/$task_payload.descriptor")
@@ -61,5 +77,7 @@ while IFS= read -r task_tag; do
     task_name=$(printf '%s' "${task_tag##*.}" | tr '[:upper:]' '[:lower:]')
     [[ -f "$task_root/fixtures/producer/src/main/res/layout/probe_$task_name.xml" ]]
 done < <(sed -n '/FRAMEWORK_VIEW_TAGS = set(/,/);/p' "$task_manifest" | tr ',' '\n' | sed -nE 's/.*"([^"]+)".*/\1/p')
-echo "PASS: $task_actual framework XML cases ($task_child_probes real child trees); custom Views; two resource-free DEX payloads; normal system resources; host video"
+rg -q '"name": "libx2c_native_probe.so"' \
+    "$task_root/fixtures/producer-secondary/build/reports/x2c/release/native-libs.json"
+echo "PASS: $task_actual framework XML cases ($task_child_probes real child trees); custom Views; two resource-free DEX payloads (one with JNI libraries); normal system resources; host video"
 echo "APK=$task_apk"

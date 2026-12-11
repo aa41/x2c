@@ -44,6 +44,7 @@ public final class ComponentShowcaseActivity extends BusinessBaseActivity {
     private TextView serviceStatus;
     private TextView receiverStatus;
     private TextView providerStatus;
+    private TextView nativeStatus;
     private ImageView headerImage;
     private ServiceConnection serviceConnection;
     private boolean serviceBound;
@@ -61,12 +62,16 @@ public final class ComponentShowcaseActivity extends BusinessBaseActivity {
         serviceStatus = required(root, "service_status");
         receiverStatus = required(root, "receiver_status");
         providerStatus = required(root, "provider_status");
+        nativeStatus = required(root, "native_status");
         headerImage = resources.requireView(root, "component_header_image", ImageView.class);
         resources.loadImage(headerImage, "product_hero");
         bindActivities(root);
         bindService(root);
         bindReceiver(root);
         bindProvider(root);
+        // Loaded on demand: a native crash cannot be caught, so never load at plugin start.
+        required(root, "native_run").setOnClickListener(ignored -> nativeStatus.setText(
+                NativeProbe.run(new java.io.File(getApplicationInfo().nativeLibraryDir))));
         required(root, "open_layout_showcase").setOnClickListener(ignored ->
                 X2cRouter.open(this, "x2c://" + LAYOUT_PLUGIN_ID + "/lab",
                         origin("component showcase → layout showcase"), null));

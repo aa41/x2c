@@ -50,6 +50,7 @@ public final class X2cCodegenPlugin implements Plugin<Project> {
         }
         extension.getPluginId().convention("");
         extension.getMinApi().convention(21);
+        extension.getRequireNative16KbAlignment().convention(true);
 
         project.getPluginManager().withPlugin(ANDROID_LIBRARY_PLUGIN, new Action<org.gradle.api.plugins.AppliedPlugin>() {
             @Override
@@ -192,8 +193,15 @@ public final class X2cCodegenPlugin implements Plugin<Project> {
                         task.getClasspath().from(compileClasses(variant));
                         task.getMinApi().set(extension.getMinApi());
                         task.getPluginMode().set(pluginModeProvider(project, extension));
+                        task.getNativeLibraryDirectories().from(jniLibDirectories(variant));
+                        task.getNativeLibraryDirectories().from(
+                                extension.getNativeLibraryDirectories());
+                        task.getRequireNative16KbAlignment().set(
+                                extension.getRequireNative16KbAlignment());
                         task.getOutputJar().set(new File(
                                 project.getBuildDir(), "outputs/x2c/" + variant.getName() + "/codegen-dex.jar"));
+                        task.getNativeReportFile().set(new File(
+                                project.getBuildDir(), "reports/x2c/" + variant.getName() + "/native-libs.json"));
                     }
                 });
 
@@ -265,6 +273,15 @@ public final class X2cCodegenPlugin implements Plugin<Project> {
         Set<File> directories = new LinkedHashSet<File>();
         for (SourceProvider sourceProvider : variant.getSourceSets()) {
             directories.addAll(sourceProvider.getResDirectories());
+        }
+        return directories;
+    }
+
+    /** Prebuilt libraries of every source set of the variant ({@code src/<sourceSet>/jniLibs}). */
+    private static Collection<File> jniLibDirectories(LibraryVariant variant) {
+        Set<File> directories = new LinkedHashSet<File>();
+        for (SourceProvider sourceProvider : variant.getSourceSets()) {
+            directories.addAll(sourceProvider.getJniLibsDirectories());
         }
         return directories;
     }

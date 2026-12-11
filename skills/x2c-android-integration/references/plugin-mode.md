@@ -1,7 +1,8 @@
 # Plugin-mode integration
 
 Use this mode only for Android-loadable code delivered outside the host APK. The delivery artifact
-is a DEX JAR without Android resources, assets, JNI, or Manifest components.
+is a DEX JAR without Android resources, assets, or Manifest components. It may package the plugin
+module's own native libraries as `lib/<abi>/lib*.so` (see "Native libraries" below).
 
 ## Producer module
 
@@ -208,6 +209,28 @@ a low-level API for hosts that manage delivery entirely themselves; it shares th
 - `activities.json` contains the expected registry, ABI, dependencies, and every annotated
   component, including each Activity `themeKey` and `windowProfile`.
 - `codegen.jar` and `activity-plugin.jar` contain classes only.
-- `codegen-dex.jar` contains a valid `classes.dex` and no runtime or resource payload.
+- `codegen-dex.jar` contains a valid `classes.dex`, optional `lib/<abi>/lib*.so` entries, and no
+  runtime or resource payload. With native code, `native-libs.json` covers the host process ABI.
 - A cold host process verifies, installs, loads, registers, and launches the plugin. Upgrade and
   rejection tests run in controlled fresh processes.
+
+## Native libraries
+
+A plugin may ship its own JNI libraries; they travel inside the signed DEX JAR and are extracted by
+the host for the ABI of its process.
+
+- Sources: the module's `src/<sourceSet>/jniLibs/<abi>/lib*.so` and directories added to
+  `x2c.nativeLibraryDirectories` (same `<abi>/lib*.so` layout). Native libraries carried by
+  dependency AARs are rejected; copy plugin-owned libraries into the module instead.
+- The build fails when a library does not match its ABI directory, a 64-bit library is not aligned
+  for 16 KB pages (`x2c.requireNative16KbAlignment` defaults to true), a `DT_NEEDED` entry is neither
+  packaged for the same ABI nor a public NDK system library, or classes declare `native` methods
+  while no library is packaged.
+- Call `System.loadLibrary` from a plugin class, on first use. Host-side loaders (ReLinker, SoLoader)
+  cannot see plugin libraries, and a plugin library cannot link against a host library.
+- Package every ABI a target host process may run as. A host APK with only 32-bit libraries runs as
+  a 32-bit process on 64-bit devices; a payload without that ABI fails with
+  `NATIVE_ABI_UNSUPPORTED` at install time.
+- A native crash kills the host process and produces no `X2cMonitor` event. Attribute it in the
+  host's native crash reporter by library path (`files/x2c-plugins/<pluginId>/...`).
+- Libraries are never unloaded or replaced in-process; a new version applies on the next cold start.

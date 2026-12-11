@@ -20,6 +20,7 @@ import java.util.Objects;
  */
 public final class SignedPluginInstaller {
     static final String STORE_DIRECTORY = "x2c-plugins";
+    private static final long MAX_NATIVE_BYTES = 256L * 1024 * 1024;
     /** Pre-0.3 accepted-version record; migrated into {@link PluginStore} on first use. */
     private static final String LEGACY_VERSION_STORE = "dev.x2c.plugin.installed_versions";
 
@@ -29,7 +30,8 @@ public final class SignedPluginInstaller {
     public static PluginStore store(Context context) {
         Context app = context.getApplicationContext() == null
                 ? context : context.getApplicationContext();
-        return new PluginStore(new File(app.getFilesDir(), STORE_DIRECTORY));
+        return new PluginStore(new File(app.getFilesDir(), STORE_DIRECTORY),
+                NativeAbis.ofProcess(app), MAX_NATIVE_BYTES);
     }
 
     public static PluginPackage install(
@@ -65,8 +67,11 @@ public final class SignedPluginInstaller {
         if (!optimized.isDirectory() && !optimized.mkdirs()) {
             throw new IllegalStateException("Cannot create plugin code-cache directory: " + optimized);
         }
+        // System.loadLibrary called by a plugin class resolves against this directory only.
+        String librarySearchPath = plugin.nativeLibraryDirectory == null
+                ? null : plugin.nativeLibraryDirectory.getAbsolutePath();
         return X2C.createPluginClassLoader(
-                plugin.dexFile.getAbsolutePath(), optimized.getAbsolutePath(), null);
+                plugin.dexFile.getAbsolutePath(), optimized.getAbsolutePath(), librarySearchPath);
     }
 
     /** Carries an older SharedPreferences downgrade record into the store; never lowers it. */

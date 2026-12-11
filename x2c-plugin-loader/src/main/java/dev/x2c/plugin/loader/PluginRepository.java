@@ -107,9 +107,18 @@ public final class PluginRepository {
     /** pluginId -> version directory loaded into this process (never unloaded). */
     private final Map<String, String> loaded = new HashMap<String, String>();
 
+    /** A repository without a known process ABI; payloads packaging native libraries fail to sync. */
     public PluginRepository(File root, Config config) {
-        this.store = new PluginStore(root);
+        this(root, config, Collections.<String>emptyList());
+    }
+
+    /**
+     * @param nativeAbis ABIs this process can load, most preferred first; see {@link NativeAbis}.
+     *     Extracted native libraries count towards {@code diskQuotaBytes}.
+     */
+    public PluginRepository(File root, Config config, List<String> nativeAbis) {
         this.config = Objects.requireNonNull(config, "config");
+        this.store = new PluginStore(root, nativeAbis, config.diskQuotaBytes);
     }
 
     public PluginStore store() {
@@ -305,8 +314,10 @@ public final class PluginRepository {
             if (installed == null) {
                 File part = download(spec, cancel);
                 long started = System.nanoTime();
+                PluginPackage fresh;
                 try (InputStream payload = new FileInputStream(part)) {
-                    store.install(spec.descriptor, spec.signature, config.publisherKey, payload);
+                    fresh = store.install(
+                            spec.descriptor, spec.signature, config.publisherKey, payload);
                 } catch (IOException error) {
                     throw new PluginException(ErrorCodes.INSTALL_IO,
                             "Cannot read downloaded payload " + part, error);
@@ -315,9 +326,13 @@ public final class PluginRepository {
                     throw error;
                 }
                 part.delete();
-                X2cMonitor.report(X2cEvent.builder("x2c.plugin.install").success()
+                X2cEvent.Builder event = X2cEvent.builder("x2c.plugin.install").success()
                         .plugin(spec.pluginId, spec.versionCode)
-                        .durationMs(elapsedMs(started)));
+                        .durationMs(elapsedMs(started));
+                if (fresh.nativeLibraryDirectory != null) {
+                    event.attribute("nativeAbi", fresh.nativeLibraryDirectory.getName());
+                }
+                X2cMonitor.report(event);
             }
             return outcome(spec, target);
         } catch (PluginException error) {

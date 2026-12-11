@@ -77,7 +77,8 @@ final API 与 ContentResolver 的改写同时覆盖方法引用：`invokedynamic
 marker 来自 `x2c-plugin-api`，业务 base project 对它使用 `compileOnly`，不会把 API 打入宿主或插件副本。
 
 第一阶段依赖闭包接受传递 JAR、classes 目录和无资源 Android library classes。Android resources、Java
-resources、assets、JNI、重复 class、X2C 宿主包以及 AndroidX/AppCompat/Material 会在构建期拒绝。转换报告
+resources、assets、依赖自带的 JNI、重复 class、X2C 宿主包以及 AndroidX/AppCompat/Material 会在构建期拒绝
+（插件模块自己的 so 通过 `jniLibs` 或 `x2c.nativeLibraryDirectories` 打包，见接入指南 2.7）。转换报告
 记录每个插件私有依赖的 class 数量、canonical class SHA-256 和 compileOnly host-fallback 策略；
 最终签名 payload digest 覆盖 module、依赖和 generated registry。
 
@@ -112,7 +113,7 @@ Android/Java 平台包强制 parent-first，避免 singleton 与类型身份分�
 
 插件宿主在真实 `Application.onCreate` 或加固 SDK 确认环境就绪后调用
 `X2C.init(application, PluginHostConfig)`；它同时初始化基础 runtime 并一次性解析宿主拥有的
-Activity 主题表。组件 runtime ABI 8 的 Application、主题、Window Profile 与代码身份契约见
+Activity 主题表。组件 runtime ABI 9 的 Application、主题、Window Profile 与代码身份契约见
 [HOST_APPLICATION_CONTRACT](HOST_APPLICATION_CONTRACT.md)。插件安装器、generated `X2cModule`、Activity 和资源访问只验证宿主已经
 初始化，不再重复绑定 Context/ClassLoader。每个插件 module 的 Provider/Layout registry 在首次 load 时
 初始化一次，并缓存业务 anchor class 到 module 的映射；后续 `X2C.resources(Activity.class)` 不再执行
@@ -285,7 +286,7 @@ fixture 内的 private key 只用于可重复测试，不能复制到生产；�
 
 如果可执行 DEX/JAR 由自有服务端在安装后下发，这不是一个可以承诺通过 Google Play 审核的方案。Google
 Play 的 Device and Network Abuse 政策通常禁止应用从 Google Play 之外下载可执行代码并用于自我更新；
-即使代码具备 RSA 签名、只修改 UI、没有 native code，也不会自动获得豁免。技术安全校验解决的是供应链
+即使代码具备 RSA 签名、只修改 UI、没有 native code，也不会自动获得豁免；载荷携带 so 时同样适用。技术安全校验解决的是供应链
 完整性，不解决商店合规性。
 
 面向 Google Play 的发行版应关闭服务端 DEX，改用 Play Feature Delivery 或随 APK/AAB 发布的代码；服务端

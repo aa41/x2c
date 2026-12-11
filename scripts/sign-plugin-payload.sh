@@ -10,6 +10,8 @@
 #
 # Outputs in --out: payload.dex.jar, descriptor, signature, config-entry.json.
 # config-entry.json carries base64 descriptor/signature for the host's PluginSpec.builder(...).
+# When the payload packages native libraries it also lists their ABIs as nativeAbis, so the server
+# only offers the plugin to hosts whose process ABI is covered.
 # Keep the private key in CI secrets or an HSM-backed signer; never commit it.
 set -euo pipefail
 
@@ -58,10 +60,11 @@ printf 'x2c-plugin-v2\n%s\n%s\n%s\n%s\n%s\n%s\n' \
     "$plugin_id" "$version_code" "$version_name" "$abi" "$closure" "$sha256" > "$out/descriptor"
 openssl dgst -sha256 -sign "$private_key" -out "$out/signature" "$out/descriptor"
 
+native_report="$module_dir/build/reports/x2c/$variant/native-libs.json"
 python3 - "$out" "$plugin_id" "$version_code" "$version_name" "$abi" "$sha256" "$size" \
-    "$payload_url" "$entry_class" <<'PY'
+    "$payload_url" "$entry_class" "$native_report" <<'PY'
 import base64, json, os, sys
-out, plugin_id, version_code, version_name, abi, sha256, size, url, entry = sys.argv[1:10]
+out, plugin_id, version_code, version_name, abi, sha256, size, url, entry, native = sys.argv[1:11]
 read = lambda name: base64.b64encode(open(os.path.join(out, name), "rb").read()).decode()
 entry_json = {
     "pluginId": plugin_id,
@@ -76,6 +79,10 @@ entry_json = {
 }
 if entry:
     entry_json["entryClass"] = entry
+if os.path.isfile(native):
+    native_abis = sorted({item["abi"] for item in json.load(open(native))["nativeLibraries"]})
+    if native_abis:
+        entry_json["nativeAbis"] = native_abis
 with open(os.path.join(out, "config-entry.json"), "w") as handle:
     json.dump(entry_json, handle, indent=2)
     handle.write("\n")

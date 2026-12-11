@@ -54,7 +54,10 @@ public abstract class TransformPluginActivitiesTask extends DefaultTask {
     @PathSensitive(PathSensitivity.NONE)
     public abstract ConfigurableFileCollection getPlatformArtifacts();
 
-    /** Android/Java resources, assets and native payloads are forbidden in phase one. */
+    /**
+     * Android/Java resources, assets and native libraries of dependencies are forbidden. Plugin
+     * native libraries come from the module's own jniLibs or x2c.nativeLibraryDirectories.
+     */
     @InputFiles
     @PathSensitive(PathSensitivity.NONE)
     public abstract ConfigurableFileCollection getForbiddenDependencyPayloads();
@@ -127,8 +130,10 @@ public abstract class TransformPluginActivitiesTask extends DefaultTask {
     private static GradleException forbiddenPayload(File artifact, String entry) {
         return new GradleException(
                 "First-stage plugin dependency closure is class-only; Android resources, "
-                        + "Java resources, assets and native libraries are rejected: "
-                        + artifact.getName() + " -> " + entry);
+                        + "Java resources, assets and native libraries of dependencies are "
+                        + "rejected: " + artifact.getName() + " -> " + entry
+                        + ". Package plugin-owned lib*.so files from the plugin module's "
+                        + "src/<sourceSet>/jniLibs/<abi>/ or x2c.nativeLibraryDirectories.");
     }
 
     private static String report(ActivityTransformResult result) {

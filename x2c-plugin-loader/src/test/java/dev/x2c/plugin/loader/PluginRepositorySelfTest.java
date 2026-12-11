@@ -99,6 +99,111 @@ public final class PluginRepositorySelfTest {
         rejectsCleartextAndHttpErrors(new File(root, "policy"));
     }
 
+    @Test public void extractsNativeLibrariesForProcessAbi() throws Exception {
+        extractsNativeLibrariesForProcessAbi(new File(root, "native"));
+    }
+
+    @Test public void rejectsNativePayloadsThisProcessCannotLoad() throws Exception {
+        rejectsNativePayloadsThisProcessCannotLoad(new File(root, "native-rejected"));
+    }
+
+    private static void extractsNativeLibrariesForProcessAbi(File root) throws Exception {
+        EVENTS.clear();
+        byte[] probe = payload(51);
+        byte[] math = payload(52);
+        byte[] payload = jar("classes.dex", payload(50),
+                "lib/arm64-v8a/libprobe.so", probe,
+                "lib/arm64-v8a/libmath.so", math,
+                "lib/armeabi-v7a/libprobe.so", payload(53));
+        PluginSpec spec = spec(50, payload, "ok", null);
+        List<String> arm64 = Collections.singletonList("arm64-v8a");
+        PluginRepository repository = new PluginRepository(root, config(), arm64);
+        require(repository.applyConfig(Collections.singletonList(spec)).isReady(PLUGIN),
+                "Native payload must install for a matching ABI");
+        require("arm64-v8a".equals(event("x2c.plugin.install", X2cEvent.Status.SUCCESS)
+                .attributes.get("nativeAbi")), "Install must report the extracted ABI");
+        PluginPackage opened = repository.openActive(PLUGIN);
+        File libraries = opened.nativeLibraryDirectory;
+        require(libraries != null && "arm64-v8a".equals(libraries.getName())
+                        && libraries.getParentFile().getParentFile()
+                                .equals(opened.dexFile.getParentFile()),
+                "Libraries must be extracted next to the payload: " + libraries);
+        File extractedProbe = new File(libraries, "libprobe.so");
+        File extractedMath = new File(libraries, "libmath.so");
+        require(java.util.Arrays.equals(probe, Files.readAllBytes(extractedProbe.toPath()))
+                        && java.util.Arrays.equals(math, Files.readAllBytes(extractedMath.toPath())),
+                "Extracted libraries differ from the payload");
+        require(!extractedProbe.canWrite() && !extractedMath.canWrite(),
+                "Native libraries must be read-only");
+        require(libraries.getParentFile().list().length == 1,
+                "Only the process ABI is extracted");
+
+        // Modified, missing and planted files are restored from the verified payload on open.
+        require(extractedProbe.setWritable(true), "Setup");
+        Files.write(extractedProbe.toPath(), new byte[] {1, 2, 3});
+        require(extractedMath.delete(), "Setup");
+        Files.write(new File(libraries, "libplanted.so").toPath(), new byte[] {4});
+        PluginPackage restored = new PluginRepository(root, config(), arm64)
+                .store().openInstalled(spec.descriptor, spec.signature, publisher.getPublic());
+        require(java.util.Arrays.equals(probe, Files.readAllBytes(extractedProbe.toPath()))
+                        && java.util.Arrays.equals(math, Files.readAllBytes(extractedMath.toPath()))
+                        && !extractedProbe.canWrite(),
+                "Tampered libraries must be restored read-only");
+        require(restored.nativeLibraryDirectory.list().length == 2,
+                "Files the payload does not name must be removed");
+
+        // The same installation opened by a 32-bit process switches to its own ABI.
+        PluginPackage narrow = new PluginRepository(root, config(),
+                java.util.Arrays.asList("armeabi-v7a", "armeabi"))
+                .store().openInstalled(spec.descriptor, spec.signature, publisher.getPublic());
+        require("armeabi-v7a".equals(narrow.nativeLibraryDirectory.getName())
+                        && !libraries.exists(), "A different process ABI replaces the extraction");
+
+        File plain = new File(root.getParentFile(), "native-none");
+        PluginRepository codeOnly = new PluginRepository(plain, config(), arm64);
+        require(codeOnly.applyConfig(Collections.singletonList(
+                spec(54, jar("classes.dex", payload(54)), "ok", null))).isReady(PLUGIN),
+                "Code-only JAR");
+        require(codeOnly.openActive(PLUGIN).nativeLibraryDirectory == null,
+                "A payload without libraries has no library directory");
+    }
+
+    private static void rejectsNativePayloadsThisProcessCannotLoad(File root) throws Exception {
+        byte[] arm64Only = jar("classes.dex", payload(60),
+                "lib/arm64-v8a/libprobe.so", payload(61));
+        PluginSpec spec = spec(60, arm64Only, "ok", null);
+        PluginRepository x86 = new PluginRepository(new File(root, "x86"), config(),
+                Collections.singletonList("x86_64"));
+        expectOutcome(x86.applyConfig(Collections.singletonList(spec)), "NATIVE_ABI_UNSUPPORTED");
+        require(!x86.isActive(PLUGIN) && x86.store().acceptedVersion(PLUGIN) == -1L,
+                "An unloadable payload must not be accepted");
+        require(!new File(x86.store().versionDirectory(spec.descriptor), PluginStore.PAYLOAD_FILE)
+                        .exists(), "An unloadable payload must not stay installed");
+        // A repository created without process ABIs never extracts native code.
+        expectOutcome(repository(new File(root, "unknown"), config())
+                .applyConfig(Collections.singletonList(spec)), "NATIVE_ABI_UNSUPPORTED");
+
+        List<String> arm64 = Collections.singletonList("arm64-v8a");
+        String[] invalid = {
+            "lib/arm64-v8a/../libescape.so", "lib/arm64-v8a/nested/libprobe.so",
+            "lib/arm64-v8a/wrap.sh", "lib/libprobe.so"};
+        for (int index = 0; index < invalid.length; index++) {
+            PluginRepository repository = new PluginRepository(
+                    new File(root, "invalid-" + index), config(), arm64);
+            expectOutcome(repository.applyConfig(Collections.singletonList(spec(62 + index,
+                    jar("classes.dex", payload(62), invalid[index], payload(63)), "ok", null))),
+                    "NATIVE_LIBRARY_INVALID");
+        }
+        require(!new File(root, "libescape.so").exists()
+                        && !new File(root, "invalid-0/libescape.so").exists(),
+                "An entry must never be written outside the library directory");
+
+        PluginSpec large = spec(70, arm64Only, "ok", null);
+        PluginStore bounded = new PluginStore(new File(root, "bounded"), arm64, 1024L);
+        expectCode("DISK_QUOTA", () -> bounded.install(large.descriptor, large.signature,
+                publisher.getPublic(), new java.io.ByteArrayInputStream(arm64Only)));
+    }
+
     private static void notConfiguredUntilServerAnswers(File root) throws Exception {
         PluginRepository repository = repository(root, config());
         expectCode("NOT_CONFIGURED", () -> repository.openActive(PLUGIN));
@@ -281,6 +386,19 @@ public final class PluginRepositorySelfTest {
         byte[] bytes = new byte[96 * 1024 + seed];
         new Random(seed).nextBytes(bytes);
         return bytes;
+    }
+
+    /** A ZIP of alternating entry names and contents, like the plugin DEX JAR. */
+    private static byte[] jar(Object... namesAndContents) throws IOException {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(bytes)) {
+            for (int index = 0; index < namesAndContents.length; index += 2) {
+                zip.putNextEntry(new java.util.zip.ZipEntry((String) namesAndContents[index]));
+                zip.write((byte[]) namesAndContents[index + 1]);
+                zip.closeEntry();
+            }
+        }
+        return bytes.toByteArray();
     }
 
     private static PluginSpec spec(long version, byte[] payload, String mode, String entry)

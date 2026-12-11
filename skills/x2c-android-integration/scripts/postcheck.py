@@ -159,18 +159,31 @@ def check_compilation_details(
         report.add("PASS", "generated-sources", "SYSTEM_RESOURCES report confirms zero generated sources", str(path))
 
 
+NATIVE_ENTRY = re.compile(r"lib/(arm64-v8a|armeabi-v7a|x86|x86_64|riscv64)/lib[A-Za-z0-9._+-]+\.so")
+
+
 def check_dex_jar(report: Report, path: Path) -> None:
     names = archive_entries(path, report, "dex-jar")
     if names is None:
         return
-    if names != ["classes.dex"]:
+    native = [name for name in names if NATIVE_ENTRY.fullmatch(name)]
+    if "classes.dex" not in names or len(names) != 1 + len(native):
         report.add(
             "BLOCKER",
             "dex-contents",
-            "DEX JAR must contain exactly classes.dex",
-            f"{path}: {names[:8]}",
+            "DEX JAR must contain exactly classes.dex plus optional lib/<abi>/lib*.so entries",
+            f"{path}: {[name for name in names if name not in native][:8]}",
         )
         return
+    if native:
+        abis = sorted({name.split("/")[1] for name in native})
+        report.add(
+            "PASS",
+            "dex-native",
+            f"DEX JAR packages {len(native)} native libraries for {', '.join(abis)}; "
+            "the host process ABI must be one of them",
+            str(path),
+        )
     try:
         with zipfile.ZipFile(path) as archive:
             magic = archive.read("classes.dex")[:8]

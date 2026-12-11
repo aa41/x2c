@@ -8,6 +8,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import dev.x2c.plugin.api.PluginComponentRegistry;
+import dev.x2c.plugin.loader.NativeAbis;
 import dev.x2c.plugin.loader.PluginException;
 import dev.x2c.plugin.loader.PluginPackage;
 import dev.x2c.plugin.loader.PluginRepository;
@@ -75,6 +76,11 @@ public final class X2cPluginManager {
         /** SHA-256 of the verified payload. */
         public final String sha256;
         public final java.io.File payloadFile;
+        /**
+         * Directory of the native libraries extracted for this process, or null when the plugin
+         * packages none. Useful to attribute native crashes to a plugin version.
+         */
+        public final java.io.File nativeLibraryDirectory;
         public final PluginClassLoader classLoader;
         public final PluginComponentRegistry registry;
         /** Resources of the configured entry class module, or null when none is configured. */
@@ -86,6 +92,7 @@ public final class X2cPluginManager {
             this.versionCode = plugin.versionCode;
             this.sha256 = plugin.sha256;
             this.payloadFile = plugin.dexFile;
+            this.nativeLibraryDirectory = plugin.nativeLibraryDirectory;
             this.classLoader = classLoader;
             this.registry = registry;
             this.resources = resources;
@@ -112,7 +119,8 @@ public final class X2cPluginManager {
     private X2cPluginManager(Application application, PluginRepository.Config config) {
         this.application = application;
         this.repository = new PluginRepository(
-                SignedPluginInstaller.store(application).root(), config);
+                SignedPluginInstaller.store(application).root(), config,
+                NativeAbis.ofProcess(application));
     }
 
     /** Creates the process-wide manager once, after {@code X2C.init(...)}. */

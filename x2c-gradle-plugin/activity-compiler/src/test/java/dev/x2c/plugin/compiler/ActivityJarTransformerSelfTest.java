@@ -56,7 +56,7 @@ public final class ActivityJarTransformerSelfTest {
     }
 
     @Test public void runtimeAbiIsCurrent() {
-        require(ActivityJarTransformer.CURRENT_RUNTIME_ABI == 8,
+        require(ActivityJarTransformer.CURRENT_RUNTIME_ABI == 9,
                 "Activity runtime ABI must be bumped when the host/plugin bridge changes");
     }
 

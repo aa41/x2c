@@ -33,6 +33,10 @@ public final class X2cEvent {
         public static final String DISK_SPACE = "DISK_SPACE";
         public static final String INSTALL_IO = "INSTALL_IO";
         public static final String INSTALLED_PAYLOAD_INVALID = "INSTALLED_PAYLOAD_INVALID";
+        /** The payload packages native libraries, but none for an ABI this process can load. */
+        public static final String NATIVE_ABI_UNSUPPORTED = "NATIVE_ABI_UNSUPPORTED";
+        /** A {@code lib/} entry of the payload is not a plain {@code lib/<abi>/lib*.so} file. */
+        public static final String NATIVE_LIBRARY_INVALID = "NATIVE_LIBRARY_INVALID";
         public static final String LOAD_FAILED = "LOAD_FAILED";
         public static final String CONTAINER_RESTORE_FAILED = "CONTAINER_RESTORE_FAILED";
         public static final String UNSUPPORTED_ACTIVITY_API = "UNSUPPORTED_ACTIVITY_API";

@@ -224,7 +224,7 @@ analytics/账户/网络 SDK 不会因为 BaseActivity 的普通引用而自动�
 consumer rules 保留 X2C 的动态 ABI；生产应用仍须为插件直接调用的宿主业务类和成员提供 keep rules
 和版本兼容策略。
 
-第一阶段会拒绝选中闭包中的 Android resources API、`R`/`TypedArray`、JNI、重复 class、宿主 X2C runtime
+第一阶段会拒绝选中闭包中的 Android resources API、`R`/`TypedArray`、依赖 AAR 自带的 JNI 库、重复 class、宿主 X2C runtime
 副本以及 AndroidX/AppCompat/Material。未标 `@X2cPluginBase`、因而只存在于宿主 ClassLoader 的普通
 BaseActivity 仍不能作为插件父类；平台和 X2C runtime/API/base/loader 继续 parent-first。每个依赖 class 集的 SHA-256、
 数量和 ownership 会进入组件构建报告；签名 descriptor 只绑定组件 runtime ABI、依赖闭包摘要和 payload

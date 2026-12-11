@@ -49,8 +49,8 @@ X2cRouter.open(context, "x2c://" + pluginId + "/home", X2cRouter.Options.builder
         .waitForReadyMs(3000).callback(callback).build());
 ```
 
-`load()` 会重新校验已安装载荷的签名与摘要、创建独立 `PluginClassLoader`、安装组件注册表，并在配置了
-入口类时注册该模块的 X2C 资源；同一插件重复调用直接返回已加载实例。配置返回前、或配置未包含该插件时，
+`load()` 会重新校验已安装载荷的签名与摘要（带 so 时同时校验并在必要时恢复已解压的 so）、创建独立
+`PluginClassLoader`、安装组件注册表，并在配置了入口类时注册该模块的 X2C 资源；同一插件重复调用直接返回已加载实例。配置返回前、或配置未包含该插件时，
 `load()` 抛出 `NOT_CONFIGURED`。
 
 系统从最近任务或进程死亡后恢复插件页面时，如果插件尚未加载，容器会直接关闭并上报
@@ -73,7 +73,8 @@ X2cRouter.open(context, "x2c://" + pluginId + "/home", X2cRouter.Options.builder
 ## 存储与清理
 
 载荷保存在 `files/x2c-plugins/<pluginId>/<versionCode>-<versionName>/`，写入前即设为只读并 fsync，
-旁边保存签名描述文件和签名；`versions.properties` 记录每个插件已接受的最高版本；`.downloads/` 保存可续传
+旁边保存签名描述文件和签名；载荷带 so 时，当前进程 ABI 的 so 解压到同目录的 `lib/<abi>/`（只读，计入
+`diskQuotaBytes`，随版本目录一起清理）；`versions.properties` 记录每个插件已接受的最高版本；`.downloads/` 保存可续传
 的未完成文件；`confirmed.properties` 记录服务端为当前宿主版本确认过的插件，供超时兜底使用。
 
 每次应用配置时先清理：只保留本次配置中的版本、本进程已加载的版本，以及本进程此前激活的版本（避免与
@@ -106,7 +107,7 @@ X2cMonitor.report(X2cEvent.builder("biz.checkout.open").success()
 |---|---|
 | `x2c.plugin.config` | 一次配置应用：configured / ready / pendingRestart / failed 计数与耗时 |
 | `x2c.plugin.download` | 下载成功（attempts、bytes、resumedFrom）或失败 |
-| `x2c.plugin.install` | 校验后写入存储 |
+| `x2c.plugin.install` | 校验后写入存储；载荷带 so 时附带 `nativeAbi` |
 | `x2c.plugin.verify` / `x2c.plugin.sync` | 已安装载荷被篡改、元数据校验失败等 |
 | `x2c.plugin.cleanup` | 清理释放的字节数 |
 | `x2c.plugin.fallback` | 超时兜底激活的插件数，或宿主版本变化导致兜底失效 |
@@ -119,10 +120,26 @@ X2cMonitor.report(X2cEvent.builder("biz.checkout.open").success()
 失败事件的 `errorCode`（`X2cEvent.ErrorCodes`）：`CONFIG_INVALID`、`NOT_CONFIGURED`、
 `HOST_VERSION_CHANGED`、`SIGNATURE_INVALID`、`ABI_MISMATCH`、`DOWNGRADE_REJECTED`、`VERSION_REUSED`、
 `DOWNLOAD_HTTP`、`DOWNLOAD_IO`、`DOWNLOAD_TIMEOUT`、`DOWNLOAD_CANCELLED`、`DIGEST_MISMATCH`、
-`PAYLOAD_TOO_LARGE`、`DISK_QUOTA`、`DISK_SPACE`、`INSTALL_IO`、`INSTALLED_PAYLOAD_INVALID`、`LOAD_FAILED`、
+`PAYLOAD_TOO_LARGE`、`DISK_QUOTA`、`DISK_SPACE`、`INSTALL_IO`、`INSTALLED_PAYLOAD_INVALID`、
+`NATIVE_ABI_UNSUPPORTED`、`NATIVE_LIBRARY_INVALID`、`LOAD_FAILED`、
 `CONTAINER_RESTORE_FAILED`、`UNSUPPORTED_ACTIVITY_API`、`IMAGE_LOAD_FAILED`、`ROUTE_INVALID`、
 `ROUTE_NOT_FOUND`、`ROUTE_INTERCEPTED`、`ROUTE_WAIT_TIMEOUT`、`ROUTE_LAUNCH_FAILED`。服务端可以按
 `pluginId + versionCode + errorCode` 聚合，作为回滚和停用的依据。
+
+## Native so
+
+so 随载荷 JAR 的 `lib/<abi>/` 下发，不需要额外的配置字段或下载地址：签名描述文件中的载荷 SHA-256 已经
+覆盖它。宿主侧无需改动接入代码，`X2cPluginManager` 会按当前进程 ABI 解压并把目录交给插件
+ClassLoader。需要注意：
+
+- 服务端按宿主的**进程 ABI** 决定是否下发；载荷里没有可用 ABI 时该插件为 `FAILED`
+  （`NATIVE_ABI_UNSUPPORTED`），已下载的文件不会被接受；
+- 自行使用 `PluginRepository` 的宿主需要通过三参数构造函数传入 `NativeAbis.ofProcess(context)`，
+  否则带 so 的载荷一律被拒绝；
+- native 崩溃不会产生 `X2cMonitor` 事件，需由宿主的 native 崩溃平台按 so 路径归因。
+
+构建规则与使用约束见[接入指南 2.7](INTEGRATION_GUIDE.md#27-native-sojni)，设计见
+[架构 6.5](ARCHITECTURE.md#65-native-库)。
 
 ## 底层接口
 
@@ -135,6 +152,7 @@ X2cMonitor.report(X2cEvent.builder("biz.checkout.open").success()
 - `:x2c-plugin-loader:repositoryTest`：本地 HTTP 服务端上的端到端测试，覆盖下载、复用已安装载荷、
   断线后 Range 续传、篡改载荷、总时限、降级/版本复用/签名/ABI 拒绝（均不发起下载）、配额与大小上限、
   清理与 `PENDING_RESTART`、同宿主版本兜底与宿主升级后兜底失效、配置前不可加载、明文 HTTP 拒绝、
-  HTTP 错误，以及监听器异常隔离和公共属性合并。
+  HTTP 错误，以及监听器异常隔离和公共属性合并；native so 的按 ABI 解压、只读、篡改/缺失/多余文件的
+  恢复、进程 ABI 切换、无可用 ABI 与非法条目拒绝。
 - fixture 宿主通过 `X2cPluginManager` 加自定义 `AssetPluginDownloader` 下发两个插件，覆盖安装与升级
   （旧记录迁移、复用已安装载荷）两条路径。

@@ -139,7 +139,10 @@ final class PluginDependencyClosure {
                 if (isAndroidPayload(name)) {
                     throw new IllegalStateException(
                             "First-stage dependency closure only accepts resource-free AARs; "
-                                    + artifact.getName() + " contains " + name);
+                                    + artifact.getName() + " contains " + name
+                                    + ". Native libraries are packaged from the plugin module's "
+                                    + "jniLibs or x2c.nativeLibraryDirectories, not from "
+                                    + "dependency AARs.");
                 }
                 if ("classes.jar".equals(name)
                         || (name.startsWith("libs/") && name.endsWith(".jar"))) {
@@ -281,11 +284,6 @@ final class PluginDependencyClosure {
             @Override public MethodVisitor visitMethod(
                     int access, String name, String descriptor, String signature,
                     String[] exceptions) {
-                if ((access & Opcodes.ACC_NATIVE) != 0) {
-                    throw new IllegalStateException("Native method is forbidden in the "
-                            + "class-only plugin closure: " + className.replace('/', '.')
-                            + '.' + name + descriptor);
-                }
                 rejectMethodDescriptor(descriptor, entry);
                 return new MethodVisitor(Opcodes.ASM9) {
                     @Override public void visitTypeInsn(int opcode, String type) {

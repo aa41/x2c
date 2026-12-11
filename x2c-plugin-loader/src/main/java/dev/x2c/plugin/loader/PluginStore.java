@@ -12,6 +12,9 @@ import java.io.InputStream;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.PublicKey;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -23,8 +26,10 @@ import java.util.Set;
  *
  * <p>Layout under {@link #root()}: {@code <pluginId>/<versionCode>-<versionName>/payload.dex.jar}
  * (read-only before the first byte is written, fsynced, atomically renamed) with its signed
- * {@code descriptor} and {@code signature}; {@code versions.properties} holds the highest accepted
- * versionCode and digest per plugin; {@code .downloads/} holds resumable partial downloads.</p>
+ * {@code descriptor} and {@code signature}; {@code lib/<abi>/} next to the payload holds the
+ * read-only native libraries extracted from it for this process; {@code versions.properties} holds
+ * the highest accepted versionCode and digest per plugin; {@code .downloads/} holds resumable
+ * partial downloads.</p>
  */
 public final class PluginStore {
     static final String PAYLOAD_FILE = "payload.dex.jar";
@@ -34,10 +39,27 @@ public final class PluginStore {
     private static final String VERSIONS_FILE = "versions.properties";
     private static final Object LOCK = new Object();
 
-    private final File root;
+    private static final long DEFAULT_MAX_NATIVE_BYTES = 256L * 1024 * 1024;
 
+    private final File root;
+    private final List<String> nativeAbis;
+    private final long maxNativeBytes;
+
+    /** A store that rejects payloads packaging native libraries (no loadable ABI is known). */
     public PluginStore(File root) {
+        this(root, Collections.<String>emptyList(), DEFAULT_MAX_NATIVE_BYTES);
+    }
+
+    /**
+     * @param nativeAbis ABIs this process can load, most preferred first; see {@link NativeAbis}
+     * @param maxNativeBytes upper bound for the extracted native libraries of one payload
+     */
+    public PluginStore(File root, List<String> nativeAbis, long maxNativeBytes) {
         this.root = Objects.requireNonNull(root, "root");
+        this.nativeAbis = Collections.unmodifiableList(new ArrayList<String>(
+                Objects.requireNonNull(nativeAbis, "nativeAbis")));
+        if (maxNativeBytes < 1L) throw new IllegalArgumentException("maxNativeBytes must be positive");
+        this.maxNativeBytes = maxNativeBytes;
     }
 
     public File root() {
@@ -92,8 +114,9 @@ public final class PluginStore {
     }
 
     /**
-     * Verifies metadata, streams the payload into a read-only file while hashing it, and records the
-     * accepted version. Reinstalling the same version with the same digest is allowed.
+     * Verifies metadata, streams the payload into a read-only file while hashing it, extracts its
+     * native libraries for this process and records the accepted version. Reinstalling the same
+     * version with the same digest is allowed.
      */
     public PluginPackage install(
             PluginDescriptor descriptor, byte[] signature, PublicKey publisherKey,
@@ -105,8 +128,17 @@ public final class PluginStore {
             checkVersion(versions, descriptor);
             File directory = versionDirectory(descriptor);
             File installed;
+            File nativeLibraries;
             try {
                 installed = writePayload(directory, descriptor, payload);
+                try {
+                    nativeLibraries = syncNativeLibraries(descriptor, installed);
+                } catch (PluginException | IOException error) {
+                    // Never keep a payload this process cannot run completely.
+                    installed.delete();
+                    deleteRecursively(new File(directory, PluginNativeLibraries.DIRECTORY));
+                    throw error;
+                }
                 writeSmallFile(new File(directory, DESCRIPTOR_FILE), descriptor.signedBytes());
                 writeSmallFile(new File(directory, SIGNATURE_FILE), signature);
                 // checkVersion guarantees versionCode >= the accepted record.
@@ -119,13 +151,14 @@ public final class PluginStore {
                         "Cannot install plugin " + descriptor.pluginId + '@'
                                 + descriptor.versionCode + ": " + error.getMessage(), error);
             }
-            return new PluginPackage(descriptor, installed);
+            return new PluginPackage(descriptor, installed, nativeLibraries);
         }
     }
 
     /**
-     * Opens an already installed payload after re-verifying metadata and the payload digest.
-     * Returns null when this exact version is not installed.
+     * Opens an already installed payload after re-verifying metadata and the payload digest, and
+     * restores its extracted native libraries from the verified payload when they were removed or
+     * modified. Returns null when this exact version is not installed.
      */
     public PluginPackage openInstalled(
             PluginDescriptor descriptor, byte[] signature, PublicKey publisherKey)
@@ -146,7 +179,23 @@ public final class PluginStore {
                     "Installed plugin payload was modified and has been removed: "
                             + descriptor.pluginId + '@' + descriptor.versionCode);
         }
-        return new PluginPackage(descriptor, installed);
+        File nativeLibraries;
+        try {
+            synchronized (LOCK) {
+                nativeLibraries = syncNativeLibraries(descriptor, installed);
+            }
+        } catch (IOException error) {
+            throw new PluginException(ErrorCodes.INSTALL_IO,
+                    "Cannot prepare native libraries of " + descriptor.pluginId + '@'
+                            + descriptor.versionCode + ": " + error.getMessage(), error);
+        }
+        return new PluginPackage(descriptor, installed, nativeLibraries);
+    }
+
+    private File syncNativeLibraries(PluginDescriptor descriptor, File installed)
+            throws PluginException, IOException {
+        return PluginNativeLibraries.sync(installed, versionDirectory(descriptor), nativeAbis,
+                maxNativeBytes, descriptor.pluginId + '@' + descriptor.versionCode);
     }
 
     /**
@@ -264,8 +313,11 @@ public final class PluginStore {
         return installed;
     }
 
-    /** Android 14 rejects writable dynamic-code files; mark read-only before writing any byte. */
-    private static FileOutputStream openReadOnlyForWrite(File file) throws IOException {
+    /**
+     * Android 14 rejects writable dynamic DEX files and Android 17 writable native libraries; mark
+     * the file read-only before writing any byte.
+     */
+    static FileOutputStream openReadOnlyForWrite(File file) throws IOException {
         FileOutputStream output = new FileOutputStream(file);
         if (!file.setReadOnly()) {
             try {
