@@ -177,7 +177,7 @@ X2cMonitor.report(X2cEvent.builder("biz.checkout.open").success()
   - 配置值非法时保留默认值；公钥为空时拒绝所有载荷，不会放行；
 - **名称不存在**（`getString("xxx")`、布局、图片元数据、`requireView` 等）是页面代码的 bug：所有构建都先上报 `x2c.resource.missing` /
   `RESOURCE_MISSING`，再抛出带名称的异常，与 Android 原生一致。SDK 不编造空值或替身控件，避免掩盖问题、让业务带着错误数据
-  继续执行。可选资源用 `hasResource`/`findIdentifier` 判断；`X2cImages.load` 找不到图片时走 `onFailure`；
+  继续执行。写死的名字在打包时就会检查（见[接入指南 2.3](INTEGRATION_GUIDE.md#23-资源与布局)），可选资源用 `hasResource`/`findIdentifier` 判断；`X2cImages.load` 找不到图片时走 `onFailure`；
 - **取决于下发内容、宿主主题、系统版本或磁盘的失败**一律不抛出：`PluginActivityManager`、`PluginServiceManager`、
   `PluginReceiverManager` 的公开入口找不到插件组件时上报并返回空结果，需要结果的调用方使用 `X2cRouter`；
 - **安全校验**（签名、摘要、降级、版本复用、ABI）始终 fail closed，以 `PluginException` 和失败结果返回，不会崩溃；

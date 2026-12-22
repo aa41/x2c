@@ -46,6 +46,7 @@ dependencies {
     compileOnly("com.android.tools.build:gradle:8.11.1")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("org.ow2.asm:asm:9.8")
+    implementation("org.ow2.asm:asm-analysis:9.8")
     testImplementation("junit:junit:4.13.2")
 
 }

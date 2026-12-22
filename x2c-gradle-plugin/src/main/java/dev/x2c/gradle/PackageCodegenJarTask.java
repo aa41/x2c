@@ -1,6 +1,8 @@
 package dev.x2c.gradle;
 
 import dev.x2c.compiler.ClassContractVerifier;
+import dev.x2c.compiler.ResourceCompilationException;
+import dev.x2c.compiler.ResourceNameVerifier;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.File;
@@ -8,8 +10,10 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.jar.JarEntry;
@@ -21,6 +25,7 @@ import org.gradle.api.GradleException;
 import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.Property;
+import org.gradle.api.provider.SetProperty;
 import org.gradle.api.tasks.CacheableTask;
 import org.gradle.api.tasks.Input;
 import org.gradle.api.tasks.InputFiles;
@@ -40,6 +45,22 @@ public abstract class PackageCodegenJarTask extends DefaultTask {
     @InputFiles
     @PathSensitive(PathSensitivity.RELATIVE)
     public abstract ConfigurableFileCollection getInputDirectories();
+
+    /** Names written by the generate task; absent when X2C code generation is disabled. */
+    @InputFiles
+    @PathSensitive(PathSensitivity.NONE)
+    public abstract ConfigurableFileCollection getResourceNames();
+
+    @InputFiles
+    @PathSensitive(PathSensitivity.NONE)
+    public abstract ConfigurableFileCollection getHostResourceFiles();
+
+    @Input
+    public abstract SetProperty<String> getIgnoredResourceNames();
+
+    /** Host resources used by the plugin and the places that use them. */
+    @OutputFile
+    public abstract RegularFileProperty getResourceReferencesFile();
 
     @OutputFile
     public abstract RegularFileProperty getOutputJar();
@@ -90,6 +111,8 @@ public abstract class PackageCodegenJarTask extends DefaultTask {
             }
         }
 
+        verifyResourceNames(classes);
+
         File output = getOutputJar().get().getAsFile();
         Files.createDirectories(output.toPath().getParent());
         try (JarOutputStream jar = new JarOutputStream(new BufferedOutputStream(new FileOutputStream(output)))) {
@@ -100,6 +123,35 @@ public abstract class PackageCodegenJarTask extends DefaultTask {
                 jar.write(item.getValue());
                 jar.closeEntry();
             }
+        }
+    }
+
+    private void verifyResourceNames(Map<String, byte[]> classes) throws IOException {
+        for (File file : getHostResourceFiles().getFiles()) {
+            if (!file.isFile()) {
+                throw new GradleException("x2c.hostResourceFiles entry does not exist: " + file);
+            }
+        }
+        ResourceNameVerifier.Report report;
+        try {
+            report = ResourceNameVerifier.verify(classes,
+                    ResourceNameVerifier.Names.read(getResourceNames().getSingleFile()),
+                    getHostResourceFiles().getFiles(), getIgnoredResourceNames().get());
+        } catch (ResourceCompilationException error) {
+            throw new GradleException(error.getMessage(), error);
+        }
+        Path output = getResourceReferencesFile().get().getAsFile().toPath();
+        Files.createDirectories(output.getParent());
+        Files.write(output, report.toJson().getBytes(StandardCharsets.UTF_8));
+        for (String typo : report.likelyTypos()) {
+            getLogger().warn("X2C: possible typo, not declared by the plugin: {}", typo);
+        }
+        List<String> unverified = report.unverified();
+        if (!unverified.isEmpty()) {
+            getLogger().warn("X2C: {} resource name(s) must come from the host and were not verified: "
+                            + "{}. Set x2c.hostResourceFiles to the R.txt of every supported host "
+                            + "version; details in {}",
+                    unverified.size(), unverified.subList(0, Math.min(10, unverified.size())), output);
         }
     }
 

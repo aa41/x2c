@@ -141,6 +141,21 @@ Drawable icon = res.getDrawable(this, "host_only_icon"); // 插件未声明时�
 - `R2.id` 只能当 View ID 用，不能传给系统 `Resources.getXxx()`。
 - 布局里引用而插件未定义的宿主资源会被自动推断，记录在 `report.json` 的 `inferredHostResources`，
   宿主缺失时插件加载阶段就会失败。
+- **资源名在打包时检查**：代码里写死的名字（常量、局部变量、三元表达式都能识别）在生成 `codegen.jar` 时逐个核对。
+  - 控件 id、布局、复数和 CDN 图片只能来自插件，不存在就**构建失败**，并给出最接近的名字；
+  - 其他类型可以来自宿主。配置每个目标宿主版本的 `R.txt` 后，名字必须在**每一份**里都存在，布局 XML 引用的宿主资源
+    也一起核对；不配置则只警告“未验证”，并单独提示疑似拼写错误的名字：
+
+    ```kotlin
+    x2c {
+        // 宿主工程 build/intermediates/runtime_symbol_list/<variant>/.../R.txt，每个宿主版本归档一份
+        hostResourceFiles.from("host-symbols/host-120.txt", "host-symbols/host-121.txt")
+        ignoredResourceNames.add("id/legacy_view")   // 确认无误的例外
+    }
+    ```
+  - 先用 `hasResource`/`findIdentifier` 判断过的名字视为可选，不检查；
+  - 运行时拼接的名字（如 `"cover_" + index`）无法检查，只统计数量；把句柄传给工具方法时，按插件自己的句柄检查；
+  - 结果在 `build/reports/x2c/<variant>/resource-references.json`，其中 `hostResources` 就是宿主需要提供的资源清单。
 
 ### 2.4 编写插件 Activity 的规则
 
@@ -467,6 +482,7 @@ x2c-plugin-v2
 |---|---|---|
 | 构建：`Unsupported Activity API on a plugin Activity` | 调用了代理表外的 Activity API | 换支持的 API，或确有需要时 `getContainerActivity().xxx()` |
 | 构建：`overrides ..., which the host container never forwards` | 重写了容器不转发的回调，永远不会被调用 | 删除重写，逻辑移到支持的回调 |
+| 构建：`uses resource names that do not exist` | 代码里写死的资源名在插件（及宿主 `R.txt`）中不存在 | 按提示改名；可选资源先用 `hasResource` 判断；确认无误时加入 `x2c.ignoredResourceNames` |
 | 构建：Unsupported XML / styleable / qualifier / vector | 资源超出插件模式支持范围 | 改写为支持的子集，或该页面留在宿主/普通模式 |
 | 构建：AndroidX / AppCompat / Material | 插件第一阶段不支持 | 使用 framework 组件 |
 | 构建：base class must be packaged / `@X2cPluginBase` | 父类链无法闭合 | 给共享 BaseActivity 加 `@X2cPluginBase`，或继承 `BasePluginActivity` |

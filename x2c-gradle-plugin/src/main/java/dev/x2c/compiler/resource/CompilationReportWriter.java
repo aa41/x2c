@@ -5,6 +5,7 @@ import static dev.x2c.compiler.resource.FileSupport.write;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import dev.x2c.compiler.ResourceNameVerifier;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -79,6 +80,8 @@ final class CompilationReportWriter {
                         + (pluginMode ? "cdn-bitmap" : "host-bitmap"),
                 "layout:r2-layout-id,x2c-set-content-view,x2c-inflate,framework-view,framework-viewgroup,custom-contract");
         write(output.resolve("report.json"), GSON.toJson(report) + "\n");
+        write(output.resolve("resource-names.json"), ResourceNameVerifier.Names.toJson(
+                ResourceSymbols.collect(model), model.bitmaps.keySet(), model.hostResources.entries()));
     }
 
     static void writeAssetCandidates(Path output, Model model) throws IOException {

@@ -163,6 +163,7 @@ normal 模式保留 AGP/AAPT2 资源流水线：
 | `*.aar` | class、res、Manifest 和资源表 | normal 模式标准 Android library |
 | `report.json` | 资源模式、符号、布局、asset 等 | 构建审计 |
 | `activities.json` | 组件、依赖闭包、ownership、digest | 组件审计和 descriptor 输入 |
+| `resource-references.json` | 代码与布局依赖的宿主资源及使用位置、疑似拼写错误、无法静态检查的查找数量 | 宿主资源契约审计 |
 | `native-libs.json` | 每个 so 的 ABI、大小、SHA-256、段对齐和 `DT_NEEDED` | native 审计 |
 
 ### 4.5 确定性与配置缓存
@@ -715,6 +716,7 @@ DEX JAR
 
 - 未知资源类型、qualifier、重复 overlay、引用循环；
 - 未声明 ID、未知 View/tag/attribute、非法 enum/value；
+- 插件代码写死的控件 id、布局、复数、图片名不存在，或宿主资源名不在任一 `x2c.hostResourceFiles` 中；
 - plugin bitmap 缺少不可变 asset lock；
 - `R/R$*`、TypedArray/styleable、动态资源 API 泄漏；
 - 不安全 Manifest、资源 AAR、依赖 AAR 自带的 assets/JNI/Java resources；
@@ -787,6 +789,7 @@ JVM 单元测试统一为 JUnit 4（各模块 `test` 及 `lifecycleTest`、`runt
 | `ResourceCompilerSelfTest` | 64 | 解析、AAPT2 文本规则、R2/host ID、多 layout、View/LayoutParams/custom view、values/drawable、bitmap lock、fail-closed |
 | `ActivityJarTransformerSelfTest` | 18 | 组件基类转换、final API bridge、方法引用、Activity API 代理表、依赖闭包、direct registry |
 | `DesugaringBoundaryVerifierSelfTest` | 11 | 宿主接口 default/static/lambda/super 调用的脱糖边界 |
+| `ResourceNameVerifierTest` | 11 | 资源名检查：拼写错误、多宿主版本、可选探测、句柄来源、数据流与动态名称 |
 | `NativeLibraryVerifierSelfTest` | 5 | 插件 so：ABI/ELF 架构、16 KB 对齐、`DT_NEEDED` 白名单、目录布局、native 方法必须有 so（合成 ELF，无需 NDK） |
 | `PluginCrashGuardTest` | 6 | 连续崩溃熔断：按页面隔离、冷却重试、版本隔离、损坏记录 |
 | `PluginRepositorySelfTest` | 14 | 下发：配置门禁、续传、篡改、超时、降级/签名/ABI、配额、清理、兜底（本地 HTTP 服务端）；so 按进程 ABI 解压、篡改恢复与拒绝 |

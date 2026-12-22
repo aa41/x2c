@@ -3,6 +3,7 @@ package dev.x2c.gradle;
 import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.Property;
+import org.gradle.api.provider.SetProperty;
 
 public abstract class X2cExtension {
     /** Defaults to true for a configured module; no settings or explicit false uses Resources. */
@@ -25,6 +26,16 @@ public abstract class X2cExtension {
 
     /** Optional typed constructor and setter contract for custom Views used by layout XML. */
     public abstract RegularFileProperty getCustomViewsFile();
+
+    /**
+     * Symbol lists ({@code R.txt}) of the host APK, one per host version the plugin is delivered to.
+     * Resource names that plugin code or layouts take from the host must exist in every list, or
+     * packaging fails. Without any list such names are only reported as unverified.
+     */
+    public abstract ConfigurableFileCollection getHostResourceFiles();
+
+    /** {@code type/name} entries excluded from the resource name check, such as {@code id/legacy}. */
+    public abstract SetProperty<String> getIgnoredResourceNames();
 
     /** Minimum Android API used by the explicit DEX JAR task. */
     public abstract Property<Integer> getMinApi();

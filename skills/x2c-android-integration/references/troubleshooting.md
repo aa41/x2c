@@ -92,6 +92,14 @@ A runtime `x2c.activity.unsupported_api` event means a helper received the plugi
 `Activity`-typed parameter and the call ran on the host container instead; confirm that is correct,
 pass `getContainerActivity()` explicitly, or use a supported API.
 
+### `uses resource names that do not exist`
+
+Packaging checks every constant name passed to `X2cResources`. IDs, layouts, plurals and images must be
+declared by the plugin; other types must exist in each `R.txt` listed in `x2c.hostResourceFiles` (without a
+list they are only reported as unverified). Fix the name, guard optional resources with
+`hasResource`/`findIdentifier`, and use `x2c.ignoredResourceNames` (`type/name`) only for verified exceptions.
+`resource-references.json` lists what the host must provide.
+
 ### `depends on Java 8 interface desugaring of host-owned interfaces`
 
 The host APK and the plugin DEX are desugared separately; with a host minSdk below 24 the host moves

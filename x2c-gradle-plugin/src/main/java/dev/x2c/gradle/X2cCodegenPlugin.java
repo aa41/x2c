@@ -161,7 +161,14 @@ public final class X2cCodegenPlugin implements Plugin<Project> {
                         task.setGroup("x2c");
                         task.setDescription("Creates a deterministic class-only JAR for " + variant.getName());
                         task.getPluginMode().set(pluginModeProvider(project, extension));
-                        task.dependsOn(variant.getJavaCompileProvider());
+                        task.dependsOn(variant.getJavaCompileProvider(), generate);
+                        File reports = new File(
+                                project.getBuildDir(), "reports/x2c/" + variant.getName());
+                        task.getResourceNames().from(new File(reports, "resource-names.json"));
+                        task.getHostResourceFiles().from(extension.getHostResourceFiles());
+                        task.getIgnoredResourceNames().set(extension.getIgnoredResourceNames());
+                        task.getResourceReferencesFile().set(
+                                new File(reports, "resource-references.json"));
                         task.getInputDirectories().from(project.provider(new java.util.concurrent.Callable<File>() {
                             @Override
                             public File call() {
