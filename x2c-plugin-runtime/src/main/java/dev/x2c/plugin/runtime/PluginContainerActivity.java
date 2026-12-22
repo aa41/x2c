@@ -29,14 +29,26 @@ public abstract class PluginContainerActivity extends Activity
     private Configuration lastConfiguration;
     private boolean pluginThemeActive;
     private Resources.Theme bootstrapTheme;
+    /** Owned by PluginActivityManager: this instance is counted as a live user of its slot. */
+    boolean slotCounted;
+    /** Page whose crash-guard window this instance opened and has not closed yet. */
+    private String guardedPlugin;
+    private String guardedPage;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         PluginActivity delegate;
+        guardedPlugin = PluginActivityManager.pluginIdOrNull(getIntent());
+        guardedPage = PluginActivityManager.targetOrNull(getIntent());
         try {
+            if (X2cPluginManager.isPageBlocked(guardedPlugin, guardedPage)) {
+                throw new IllegalStateException(
+                        "Plugin page is refused after consecutive crashes: " + guardedPage);
+            }
+            X2cPluginManager.pageStarting(guardedPlugin, guardedPage);
             activatePluginTheme(PluginActivityManager.resolveActivityTheme(
                     getIntent(), isTranslucentContainer()));
             delegate = PluginActivityManager.createDelegate(this, getIntent());
-        } catch (RuntimeException unavailable) {
+        } catch (RuntimeException | LinkageError unavailable) {
             // The framework recreates containers from Recents or after process death. If the
             // plugin is not installed (yet), or an upgrade removed/changed this Activity, crashing
             // here would crash again on every restore. Close the stale container instead.
@@ -48,6 +60,7 @@ public abstract class PluginContainerActivity extends Activity
                             unavailable)
                     .plugin(PluginActivityManager.pluginIdOrNull(getIntent()), 0L)
                     .attribute("container", getClass().getName()));
+            pageEnded(false);
             super.onCreate(null);
             finish();
             return;
@@ -60,7 +73,16 @@ public abstract class PluginContainerActivity extends Activity
 
     private Bundle pluginState(Bundle containerState) {
         return PluginActivityManager.pluginState(
-                containerState, pluginActivity.getClass().getClassLoader());
+                containerState, pluginActivity.getClass().getClassLoader(),
+                X2cPluginManager.loadedVersion(pluginActivity.pluginIdOrNull()));
+    }
+
+    /** The page window ends once the first frame got focus, or the page went away without dying. */
+    private void pageEnded(boolean succeeded) {
+        String pluginId = guardedPlugin;
+        if (pluginId == null) return;
+        guardedPlugin = null;
+        X2cPluginManager.pageEnded(pluginId, guardedPage, succeeded);
     }
 
     /** Stable business instance, including during native post-destroyed callbacks. */
@@ -87,7 +109,16 @@ public abstract class PluginContainerActivity extends Activity
             // Theme object until the target plugin Activity and its host-owned theme are known.
             return;
         }
-        PluginThemeRegistry.requireRegisteredStyle(resId, isTranslucentContainer());
+        try {
+            PluginThemeRegistry.requireRegisteredStyle(resId, isTranslucentContainer());
+        } catch (RuntimeException rejected) {
+            // The Window profile is fixed by the container, so an unregistered or incompatible
+            // style cannot be honored. Keep the current theme rather than crash the page.
+            RuntimeReports.contained("x2c.plugin.activity.theme",
+                    dev.x2c.runtime.X2cEvent.ErrorCodes.THEME_REJECTED,
+                    PluginActivityManager.pluginIdOrNull(getIntent()), rejected, this);
+            return;
+        }
         super.setTheme(resId);
     }
 
@@ -144,6 +175,7 @@ public abstract class PluginContainerActivity extends Activity
     }
 
     @Override protected void onPause() {
+        pageEnded(true);
         if (pluginActivity == null) {
             super.onPause();
         } else {
@@ -160,7 +192,8 @@ public abstract class PluginContainerActivity extends Activity
     }
 
     @Override protected void onDestroy() {
-        if (isFinishing()) PluginActivityManager.releaseContainer(this, getIntent());
+        pageEnded(true);
+        PluginActivityManager.containerDestroyed(this, getIntent());
         if (pluginActivity != null) {
             pluginActivity.performDestroy();
         } else {
@@ -177,7 +210,20 @@ public abstract class PluginContainerActivity extends Activity
             // A reused singleTop/singleTask/singleInstance container received an Intent for a
             // different plugin Activity (stale slot after process death). Never hand it to the
             // hosted delegate; relaunch the intended target in its own container instead.
-            PluginActivityManager.redirectMisroutedIntent(this, pluginActivity, intent);
+            try {
+                PluginActivityManager.redirectMisroutedIntent(this, pluginActivity, intent);
+            } catch (RuntimeException failure) {
+                // The intended target may have been removed by an upgrade or its plugin may not
+                // be loaded in this process. Drop the stale Intent instead of crashing the
+                // hosted page, which is still valid.
+                Log.e(TAG, "Cannot redirect misrouted plugin Intent", failure);
+                dev.x2c.runtime.X2cMonitor.report(dev.x2c.runtime.X2cEvent
+                        .builder("x2c.plugin.container.redirect")
+                        .failure(dev.x2c.runtime.X2cEvent.ErrorCodes.CONTAINER_REDIRECT_FAILED,
+                                failure)
+                        .plugin(PluginActivityManager.pluginIdOrNull(intent), 0L)
+                        .attribute("container", getClass().getName()));
+            }
             return;
         }
         setIntent(intent);
@@ -192,13 +238,16 @@ public abstract class PluginContainerActivity extends Activity
         Bundle pluginState = new Bundle(pluginActivity.getClass().getClassLoader());
         pluginActivity.performSaveInstanceState(pluginState);
         outState.putBundle(PluginActivityManager.STATE_PLUGIN, pluginState);
+        outState.putLong(PluginActivityManager.STATE_VERSION,
+                X2cPluginManager.loadedVersion(pluginActivity.pluginIdOrNull()));
     }
 
     @Override protected void onRestoreInstanceState(Bundle savedInstanceState) {
         if (pluginActivity == null) {
             super.onRestoreInstanceState(savedInstanceState);
         } else {
-            pluginActivity.performRestoreInstanceState(pluginState(savedInstanceState));
+            Bundle state = pluginState(savedInstanceState);
+            if (state != null) pluginActivity.performRestoreInstanceState(state);
         }
     }
 
@@ -280,6 +329,7 @@ public abstract class PluginContainerActivity extends Activity
         } else {
             pluginActivity.performWindowFocusChanged(hasFocus);
         }
+        if (hasFocus) pageEnded(true);
     }
 
     @Override public void onUserInteraction() {

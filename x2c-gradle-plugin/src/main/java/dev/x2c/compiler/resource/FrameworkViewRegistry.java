@@ -448,7 +448,7 @@ final class FrameworkViewRegistry {
       case ACTION_MENU:
         return "android.widget.ActionMenuView.LayoutParams";
       default:
-        throw new AssertionError(kind);
+        throw new IllegalStateException("Unhandled X2C compiler case: " + kind);
     }
   }
 

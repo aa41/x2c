@@ -181,6 +181,6 @@ final class ValuesSourceGenerator {
                     ? model.fractions.get(referenceName(value, "fraction")) : parseFraction(null, value);
             return "new FractionValue(" + floatLiteral(fraction.factor) + ", " + fraction.parent + ")";
         }
-        throw new AssertionError(item.kind);
+        throw new IllegalStateException("Unhandled X2C compiler case: " + item.kind);
     }
 }

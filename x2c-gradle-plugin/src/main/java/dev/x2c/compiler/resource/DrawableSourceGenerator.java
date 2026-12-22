@@ -239,7 +239,7 @@ final class DrawableSourceGenerator {
                     out.line("return drawable;");
                     break;
                 default:
-                    throw new AssertionError(value.kind);
+                    throw new IllegalStateException("Unhandled X2C compiler case: " + value.kind);
             }
             out.close();
         }

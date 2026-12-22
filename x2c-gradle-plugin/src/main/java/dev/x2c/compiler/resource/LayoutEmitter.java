@@ -24,7 +24,14 @@ final class LayoutEmitter {
     this.pluginMode = pluginMode;
   }
 
+  private String layoutName = "";
+
   String emitRoot(LayoutNode node, String runtimeParentVariable) {
+    return emitRoot(node, runtimeParentVariable, "");
+  }
+
+  String emitRoot(LayoutNode node, String runtimeParentVariable, String layoutName) {
+    this.layoutName = layoutName;
     return emit(node, null, null, runtimeParentVariable);
   }
 
@@ -94,14 +101,43 @@ final class LayoutEmitter {
         "AbsoluteLayout", FrameworkParentKind.ABSOLUTE);
     out.open("else");
     if (hasParentSpecificRootAttributes(node)) {
-      out.line(
-          "throw new IllegalArgumentException(\"No X2C LayoutParams contract for parent \" + "
-              + runtimeParentVariable
-              + ".getClass().getName() + \"; declare custom parents in x2c.customViewsFile\");");
+      emitFallbackRootLayoutParams(node, variable, runtimeParentVariable);
     } else {
       emitGenericRootLayoutParams(node, variable);
     }
     out.close();
+  }
+
+  /**
+   * A root with parent-specific attributes inflated into an undeclared parent (for example a
+   * RecyclerView item). LayoutInflater would ask the parent to parse the AttributeSet; generated
+   * code cannot, so it keeps size and margins, which the parent's generateLayoutParams converts,
+   * and reports the attributes it had to drop instead of crashing the inflation.
+   */
+  private void emitFallbackRootLayoutParams(
+      LayoutNode node, String variable, String runtimeParentVariable) {
+    String params = variable + "Params";
+    out.line(
+        "ViewGroup.MarginLayoutParams "
+            + params
+            + " = new ViewGroup.MarginLayoutParams("
+            + sizeExpression(node.attributes.get("layout_width"))
+            + ", "
+            + sizeExpression(node.attributes.get("layout_height"))
+            + ");");
+    emitMargins(node, params);
+    out.line(variable + ".setLayoutParams(" + params + ");");
+    out.line(
+        "dev.x2c.runtime.X2cMonitor.report(dev.x2c.runtime.X2cEvent.builder(\"x2c.layout.params\")"
+            + ".failure(\"LAYOUT_PARAMS_FALLBACK\", null)"
+            + ".attribute(\"parent\", "
+            + runtimeParentVariable
+            + ".getClass().getName())"
+            + ".attribute(\"layout\", "
+            + javaString(layoutName)
+            + ").attribute(\"view\", "
+            + javaString(node.tag)
+            + "));");
   }
 
   private void emitFrameworkRootBranch(
@@ -144,7 +180,7 @@ final class LayoutEmitter {
       return emitFrameworkLayoutParams(node, frameworkParentKind(parent.tag), variable);
     }
     if (parent.customView == null || parent.container() == null) {
-      throw new AssertionError("Parent is not a ViewGroup: " + parent.tag);
+      throw new IllegalStateException("Parent is not a ViewGroup: " + parent.tag);
     }
     return emitCustomLayoutParams(node, parent.customView, variable);
   }
@@ -262,7 +298,7 @@ final class LayoutEmitter {
           }
           break;
         default:
-          throw new AssertionError(kind);
+          throw new IllegalStateException("Unhandled X2C compiler case: " + kind);
     }
     return params;
   }
@@ -1074,7 +1110,7 @@ final class LayoutEmitter {
     if ("CONTEXT_ATTRS".equals(constructor)) return "new " + node.javaType + "(context, null)";
     if ("CONTEXT_ATTRS_DEF_STYLE".equals(constructor))
       return "new " + node.javaType + "(context, null, 0)";
-    throw new AssertionError(constructor);
+    throw new IllegalStateException("Unhandled X2C compiler case: " + constructor);
   }
 
   private String customAttributeExpression(CustomAttributeValue attribute) {
@@ -1102,7 +1138,7 @@ final class LayoutEmitter {
           + javaString(name)
           + "), context.getTheme())";
     }
-    throw new AssertionError(type);
+    throw new IllegalStateException("Unhandled X2C compiler case: " + type);
   }
 
   private void emitBooleanSetter(
@@ -1327,7 +1363,7 @@ final class LayoutEmitter {
       return "InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_DATE";
     if ("time".equals(value))
       return "InputType.TYPE_CLASS_DATETIME | InputType.TYPE_DATETIME_VARIATION_TIME";
-    throw new AssertionError(value);
+    throw new IllegalStateException("Unhandled X2C compiler case: " + value);
   }
 
   private String imeOptionConstant(String value) {
@@ -1347,7 +1383,7 @@ final class LayoutEmitter {
     if ("flagNoAccessoryAction".equals(value)) return "EditorInfo.IME_FLAG_NO_ACCESSORY_ACTION";
     if ("flagNoEnterAction".equals(value)) return "EditorInfo.IME_FLAG_NO_ENTER_ACTION";
     if ("flagForceAscii".equals(value)) return "EditorInfo.IME_FLAG_FORCE_ASCII";
-    throw new AssertionError(value);
+    throw new IllegalStateException("Unhandled X2C compiler case: " + value);
   }
 
   private String dimenReference(String value) {

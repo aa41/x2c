@@ -102,6 +102,11 @@ public abstract class PluginActivity extends Activity {
         return pluginId;
     }
 
+    /** Plugin ID for diagnostics; null before the container attached this delegate. */
+    final String pluginIdOrNull() {
+        return pluginId;
+    }
+
     /** Registry class name of the hosted plugin Activity; not overridable by business code. */
     final String pluginTargetClassName() {
         requireContainer();
@@ -272,11 +277,13 @@ public abstract class PluginActivity extends Activity {
     }
 
     @Override public void startActivities(Intent[] intents) {
-        requireContainer().startActivities(intents);
+        startActivities(intents, null);
     }
 
     @Override public void startActivities(Intent[] intents, Bundle options) {
-        requireContainer().startActivities(intents, options);
+        Intent[] routed = PluginActivityManager.routeActivities(
+                requireContainer(), getPluginId(), intents);
+        if (routed != null) requireContainer().startActivities(routed, options);
     }
 
     @Override public ComponentName startService(Intent intent) {
@@ -349,13 +356,9 @@ public abstract class PluginActivity extends Activity {
                     initialCode, initialData, initialExtras);
             return;
         }
-        if (scheduler != null) {
-            throw new IllegalArgumentException(
-                    "A custom Handler is not supported for routed plugin ordered broadcasts");
-        }
         PluginReceiverManager.sendOrderedBroadcast(
                 requireContainer(), getPluginId(), target, intent, receiverPermission,
-                resultReceiver, initialCode, initialData, initialExtras);
+                resultReceiver, scheduler, initialCode, initialData, initialExtras);
     }
 
     @Override public void recreate() {
@@ -375,7 +378,16 @@ public abstract class PluginActivity extends Activity {
     }
 
     @Override public void setRequestedOrientation(int requestedOrientation) {
-        requireContainer().setRequestedOrientation(requestedOrientation);
+        try {
+            requireContainer().setRequestedOrientation(requestedOrientation);
+        } catch (IllegalStateException rejected) {
+            // Android 8.0 rejects any orientation request from a translucent Activity. Later
+            // releases ignore it, so do the same instead of crashing on one OS version.
+            if (Build.VERSION.SDK_INT != 26) throw rejected;
+            RuntimeReports.contained("x2c.plugin.activity",
+                    dev.x2c.runtime.X2cEvent.ErrorCodes.UNSUPPORTED_COMPONENT_API,
+                    pluginId, rejected, container);
+        }
     }
 
     @Override public int getRequestedOrientation() {
@@ -408,9 +420,27 @@ public abstract class PluginActivity extends Activity {
     @TargetApi(23)
     public final void requestPluginPermissions(String[] permissions, int requestCode) {
         if (Build.VERSION.SDK_INT < 23) {
-            throw new UnsupportedOperationException("requestPermissions requires Android API 23+");
+            deliverInstallTimePermissions(permissions, requestCode);
+            return;
         }
         requireContainer().requestPermissions(permissions, requestCode);
+    }
+
+    /** Before API 23 permissions are decided at install time; answer asynchronously like Android. */
+    private void deliverInstallTimePermissions(final String[] permissions, final int requestCode) {
+        final PluginContainerActivity host = requireContainer();
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
+            @Override public void run() {
+                if (host.isFinishing() || host.isDestroyed()) return;
+                String[] requested = permissions == null ? new String[0] : permissions;
+                int[] results = new int[requested.length];
+                for (int index = 0; index < requested.length; index++) {
+                    results[index] = host.getPackageManager().checkPermission(
+                            String.valueOf(requested[index]), host.getPackageName());
+                }
+                performRequestPermissionsResult(requestCode, requested, results);
+            }
+        });
     }
 
     public final View requirePluginViewById(int id) {
@@ -545,8 +575,10 @@ public abstract class PluginActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(
             int requestCode, String[] permissions, int[] grantResults) {
-        requireContainer().superOnRequestPermissionsResult(
-                requestCode, permissions, grantResults);
+        PluginContainerActivity host = requireContainer();
+        if (Build.VERSION.SDK_INT >= 23) {
+            host.superOnRequestPermissionsResult(requestCode, permissions, grantResults);
+        }
     }
     @Override public void onConfigurationChanged(Configuration newConfig) {
         requireContainer().superOnConfigurationChanged(newConfig);

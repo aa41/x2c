@@ -3,31 +3,71 @@ package dev.x2c.runtime;
 import android.app.Activity;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
-import java.util.Objects;
 
 /** Stable business-facing handle for one generated module; it exposes no generated Java types. */
 public final class X2cResources {
     private final String moduleName;
     private final X2cResourceProvider provider;
     private final boolean systemResources;
+    /** Why the requested module could not be resolved, or null for a usable handle. */
+    private final Throwable failure;
 
     X2cResources(String moduleName, X2cResourceProvider provider) {
-        this(moduleName, provider, false);
+        this(moduleName, provider, false, null);
     }
 
     private X2cResources(
-            String moduleName, X2cResourceProvider provider, boolean systemResources) {
+            String moduleName, X2cResourceProvider provider, boolean systemResources,
+            Throwable failure) {
         this.moduleName = moduleName;
         this.provider = provider;
         this.systemResources = systemResources;
+        this.failure = failure;
+    }
+
+    /** {@code provider} is null when there is not even a Context to resolve host resources. */
+    static X2cResources unavailable(X2cResourceProvider provider, Throwable failure) {
+        return new X2cResources("unavailable", provider, true, failure);
+    }
+
+    /**
+     * False when the requested module could not be resolved (already reported). The handle can still
+     * resolve names the host defines; any other name throws like a missing resource.
+     */
+    public boolean isAvailable() {
+        return failure == null;
+    }
+
+    /** The reason for {@link #isAvailable()} being false, otherwise null. */
+    public Throwable getFailure() {
+        return failure;
+    }
+
+    /**
+     * Throws for a name that does not exist or a value that cannot be read; see {@link X2cSafety}.
+     * Returns only for integration misuse, which must not crash: a null name, or a handle obtained
+     * before X2C was bound to any Context. The caller then answers with an empty value.
+     */
+    private void missing(String type, String name, RuntimeException problem) {
+        if (provider == null) return; // Reported when the handle was created.
+        if (type == null || name == null) {
+            X2cSafety.misuse("X2cResources", "type or name is null: @" + type + '/' + name);
+            return;
+        }
+        if (failure != null && problem != failure) problem.addSuppressed(failure);
+        // A name that exists but cannot be formatted or converted is not a missing resource.
+        if (hasResource(name, type)) throw problem;
+        throw X2cSafety.missingResource(moduleName, type, name, problem);
     }
 
     static X2cResources system(String moduleName, X2cResourceProvider provider) {
-        return new X2cResources(moduleName, provider, true);
+        return new X2cResources(moduleName, provider, true, null);
     }
 
     public String getModuleName() {
@@ -39,19 +79,26 @@ public final class X2cResources {
     }
 
     public int identifier(String type, String name) {
-        return provider.getIdentifier(type, name);
+        try {
+            return provider.getIdentifier(type, name);
+        } catch (RuntimeException problem) {
+            missing(type, name, problem);
+            return 0;
+        }
     }
 
     public int getIdentifier(String name, String type) {
-        return provider.getIdentifier(type, name);
+        return identifier(type, name);
     }
 
     public int findIdentifier(String name, String type) {
-        return provider.findIdentifier(type, name);
+        return provider == null || type == null || name == null
+                ? 0 : provider.findIdentifier(type, name);
     }
 
     public boolean hasResource(String name, String type) {
-        return provider.hasResource(type, name);
+        return provider != null && type != null && name != null
+                && provider.hasResource(type, name);
     }
 
     public int id(String name) {
@@ -63,63 +110,98 @@ public final class X2cResources {
     }
 
     public String string(String name, Object... arguments) {
-        return provider.getString(name, arguments);
+        return getString(name, arguments);
     }
 
     public CharSequence getText(String name) {
-        return provider.getText(name);
+        try {
+            return provider.getText(name);
+        } catch (RuntimeException problem) {
+            missing("string", name, problem);
+            return "";
+        }
     }
 
     public String getString(String name, Object... arguments) {
-        return provider.getString(name, arguments);
+        try {
+            return provider.getString(name, arguments);
+        } catch (RuntimeException problem) {
+            missing("string", name, problem);
+            return "";
+        }
     }
 
     public int color(String name) {
-        return provider.getColor(name);
+        return getColor(name);
     }
 
     public int getColor(String name) {
-        return provider.getColor(name);
+        try {
+            return provider.getColor(name);
+        } catch (RuntimeException problem) {
+            missing("color", name, problem);
+            return Color.TRANSPARENT;
+        }
     }
 
     public ColorStateList colorStateList(String name) {
-        return provider.getColorStateList(name);
+        return getColorStateList(name);
     }
 
     public ColorStateList getColorStateList(String name) {
-        return provider.getColorStateList(name);
+        try {
+            return provider.getColorStateList(name);
+        } catch (RuntimeException problem) {
+            missing("color", name, problem);
+            return ColorStateList.valueOf(Color.TRANSPARENT);
+        }
     }
 
     public boolean bool(String name) {
-        return provider.getBoolean(name);
+        return getBoolean(name);
     }
 
     public boolean getBoolean(String name) {
-        return provider.getBoolean(name);
+        try {
+            return provider.getBoolean(name);
+        } catch (RuntimeException problem) {
+            missing("bool", name, problem);
+            return false;
+        }
     }
 
     public int integer(String name) {
-        return provider.getInteger(name);
+        return getInteger(name);
     }
 
     public int getInteger(String name) {
-        return provider.getInteger(name);
+        try {
+            return provider.getInteger(name);
+        } catch (RuntimeException problem) {
+            missing("integer", name, problem);
+            return 0;
+        }
     }
 
     public float dimension(Context context, String name) {
-        return provider.getDimension(context, name);
+        return getDimension(context, name);
     }
 
     public float getDimension(Context context, String name) {
-        return provider.getDimension(context, name);
+        try {
+            return provider.getDimension(context, name);
+        } catch (RuntimeException problem) {
+            missing("dimen", name, problem);
+            return 0f;
+        }
     }
 
     public int getDimensionPixelOffset(Context context, String name) {
-        return (int) provider.getDimension(context, name);
+        return (int) getDimension(context, name);
     }
 
     public int getDimensionPixelSize(Context context, String name) {
-        float value = provider.getDimension(context, name);
+        float value = getDimension(context, name);
         int rounded = (int) (value + 0.5f);
         if (rounded != 0) return rounded;
         if (value == 0f) return 0;
@@ -127,65 +209,110 @@ public final class X2cResources {
     }
 
     public float fraction(String name, float base, float parentBase) {
-        return provider.getFraction(name, base, parentBase);
+        return getFraction(name, base, parentBase);
     }
 
     public float getFraction(String name, float base, float parentBase) {
-        return provider.getFraction(name, base, parentBase);
+        try {
+            return provider.getFraction(name, base, parentBase);
+        } catch (RuntimeException problem) {
+            missing("fraction", name, problem);
+            return 0f;
+        }
     }
 
     public String[] stringArray(String name) {
-        return provider.getStringArray(name);
+        return getStringArray(name);
     }
 
     public CharSequence[] getTextArray(String name) {
-        return provider.getTextArray(name);
+        try {
+            return provider.getTextArray(name);
+        } catch (RuntimeException problem) {
+            missing("array", name, problem);
+            return new CharSequence[0];
+        }
     }
 
     public String[] getStringArray(String name) {
-        return provider.getStringArray(name);
+        try {
+            return provider.getStringArray(name);
+        } catch (RuntimeException problem) {
+            missing("array", name, problem);
+            return new String[0];
+        }
     }
 
     public int[] integerArray(String name) {
-        return provider.getIntegerArray(name);
+        return getIntArray(name);
     }
 
     public int[] getIntArray(String name) {
-        return provider.getIntArray(name);
+        try {
+            return provider.getIntArray(name);
+        } catch (RuntimeException problem) {
+            missing("array", name, problem);
+            return new int[0];
+        }
     }
 
     public Object[] array(Context context, String name) {
-        return provider.getArray(context, name);
+        return getArray(context, name);
     }
 
     public Object[] getArray(Context context, String name) {
-        return provider.getArray(context, name);
+        try {
+            return provider.getArray(context, name);
+        } catch (RuntimeException problem) {
+            missing("array", name, problem);
+            return new Object[0];
+        }
     }
 
     public String plural(String name, X2cQuantity quantity, Object... arguments) {
-        return provider.getPlural(name, quantity, arguments);
+        return getQuantityString(name, quantity, arguments);
     }
 
     public CharSequence getQuantityText(String name, X2cQuantity quantity) {
-        return provider.getQuantityText(name, quantity);
+        try {
+            return provider.getQuantityText(name, quantity);
+        } catch (RuntimeException problem) {
+            missing("plurals", name, problem);
+            return "";
+        }
     }
 
     public String getQuantityString(
             String name, X2cQuantity quantity, Object... arguments) {
-        return provider.getQuantityString(name, quantity, arguments);
+        try {
+            return provider.getQuantityString(name, quantity, arguments);
+        } catch (RuntimeException problem) {
+            missing("plurals", name, problem);
+            return "";
+        }
     }
 
     public Drawable drawable(Context context, String name) {
-        return provider.getDrawable(context, name);
+        return getDrawable(context, name);
     }
 
     public Drawable getDrawable(Context context, String name) {
-        return provider.getDrawable(context, name);
+        try {
+            return provider.getDrawable(context, name);
+        } catch (RuntimeException problem) {
+            missing("drawable", name, problem);
+            return new ColorDrawable(Color.TRANSPARENT);
+        }
     }
 
     public ImageAsset image(String name) {
         if (systemResources) {
-            return ((SystemX2cResourceProvider) provider).image(moduleName, name);
+            try {
+                return ((SystemX2cResourceProvider) provider).image(moduleName, name);
+            } catch (RuntimeException problem) {
+                missing("drawable", name, problem);
+                return X2cImages.unknown(moduleName, name);
+            }
         }
         return X2cImages.get(moduleName, name);
     }
@@ -196,8 +323,11 @@ public final class X2cResources {
 
     public void loadImage(ImageView target, String name, ImageLoadListener listener) {
         if (systemResources) {
-            Objects.requireNonNull(target, "target");
-            Objects.requireNonNull(listener, "listener");
+            if (target == null) {
+                X2cSafety.misuse("X2cResources.loadImage", "target is null");
+                return;
+            }
+            if (listener == null) listener = ImageLoadAdapter.NONE;
             ImageAsset asset = image(name);
             X2cImages.cancel(target);
             listener.onStart(asset);
@@ -205,6 +335,10 @@ public final class X2cResources {
             try {
                 drawable = provider.getDrawable(target.getContext(), name);
             } catch (RuntimeException error) {
+                X2cMonitor.report(X2cEvent.builder("x2c.image.load")
+                        .failure(X2cEvent.ErrorCodes.IMAGE_LOAD_FAILED, error)
+                        .attribute("module", asset.moduleName)
+                        .attribute("name", asset.name));
                 listener.onFailure(asset, error);
                 return;
             }
@@ -243,16 +377,25 @@ public final class X2cResources {
                 : X2C.inflate(context, moduleName, layoutName, parent, attachToRoot);
     }
 
+    /**
+     * The View with this ID, checked against {@code type}. A View that does not exist is reported and
+     * throws; use {@code root.findViewById(id(name))} for an optional View. Null is only returned for
+     * integration misuse: a null argument, or a handle obtained before X2C was bound.
+     */
     public <T extends View> T requireView(View root, String idName, Class<T> type) {
-        Objects.requireNonNull(root, "root");
-        Objects.requireNonNull(type, "type");
+        if (root == null || idName == null || type == null) {
+            X2cSafety.misuse("X2cResources.requireView",
+                    "root, idName or type is null for id/" + idName);
+            return null;
+        }
+        if (provider == null) return null;
         int id = id(idName);
         View found = root.findViewById(id);
-        if (!type.isInstance(found)) {
-            throw new IllegalStateException(String.format(
-                    "Missing X2C view @%s:id/%s (0x%08X), expected %s",
-                    moduleName, idName, id, type.getName()));
-        }
-        return type.cast(found);
+        if (type.isInstance(found)) return type.cast(found);
+        throw X2cSafety.missingResource(moduleName, "id", idName,
+                new IllegalStateException(String.format(
+                        "Missing X2C view @%s:id/%s (0x%08X), expected %s but found %s",
+                        moduleName, idName, id, type.getName(),
+                        found == null ? "none" : found.getClass().getName())));
     }
 }

@@ -6,6 +6,7 @@ import android.content.Context;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.HashMap;
@@ -40,6 +41,10 @@ public final class X2C {
     private static final Map<Class<?>, String> MODULES_BY_ANCHOR =
             new WeakHashMap<Class<?>, String>();
     private static volatile Context applicationContext;
+    /** False while the binding was made by the runtime because the host had not called init. */
+    private static boolean boundByHost;
+    /** Context of the runtime's own manifest components; only used when init was skipped. */
+    private static volatile Context fallbackContext;
     private static volatile ClassLoader hostClassLoader;
     private static volatile String hostPackageName;
     private static volatile SystemX2cResourceProvider systemResourceProvider;
@@ -47,53 +52,134 @@ public final class X2C {
 
     private X2C() {}
 
+    // Public entry points never throw for incorrect use: see X2cSafety. Private "find"/"require"
+    // methods and the methods called by generated modules stay strict, because loading a plugin
+    // must fail as a whole instead of continuing with a half-registered module.
+
     /** Initializes the host context and the ClassLoader used as the plugin fallback. */
     public static void init(Context context) {
-        Application application = requireApplication(context);
-        init(application, application.getClassLoader());
+        Application application = applicationOrReport(context);
+        if (application != null) bind(application, application.getClassLoader(), true);
     }
 
     /** Initializes X2C and publishes the immutable host-owned plugin Activity theme table. */
     public static void init(Context context, PluginHostConfig pluginHostConfig) {
-        Application application = requireApplication(context);
-        init(application, application.getClassLoader(), pluginHostConfig);
+        Application application = applicationOrReport(context);
+        if (application == null) return;
+        bind(application, application.getClassLoader(), true);
+        publishThemes(application, pluginHostConfig);
     }
 
     /** Explicit binding for hosts whose protection SDK supplies a stable delegating loader. */
     public static void init(Application candidate, ClassLoader loader) {
-        Objects.requireNonNull(candidate, "application");
-        Objects.requireNonNull(loader, "hostClassLoader");
-        verifyRuntimeIdentity(loader);
-        String packageName = candidate.getPackageName();
-        synchronized (LOCK) {
-            if (applicationContext != null) {
-                requireSameHost(packageName);
-                if (applicationContext != candidate || hostClassLoader != loader) {
-                    throw new IllegalStateException("X2C host Application/ClassLoader changed after binding; initialize only after host setup is complete");
-                }
-                return;
-            }
-            SystemX2cResourceProvider provider = new SystemX2cResourceProvider(candidate);
-            hostPackageName = packageName;
-            hostClassLoader = loader;
-            systemResourceProvider = provider;
-            activityLifecycleRegistry = new ActivityLifecycleRegistry(candidate);
-            // Publish last: readers that observe this volatile write also observe the host fields.
-            applicationContext = candidate;
-        }
+        if (applicationOrReport(candidate) != null) bind(candidate, loader, true);
     }
 
     /** Explicit stable-loader binding with host-owned plugin Activity themes. */
     public static void init(
             Application candidate, ClassLoader loader, PluginHostConfig pluginHostConfig) {
-        Objects.requireNonNull(pluginHostConfig, "pluginHostConfig");
-        init(candidate, loader);
-        PluginThemeRegistry.initialize(candidate, pluginHostConfig);
+        if (applicationOrReport(candidate) == null) return;
+        bind(candidate, loader, true);
+        publishThemes(candidate, pluginHostConfig);
     }
 
-    /** The single real Application shared by host and all JAR plugins. */
+    private static void publishThemes(Application application, PluginHostConfig config) {
+        if (config == null) {
+            X2cSafety.misuse("X2C.init", "pluginHostConfig is null; no plugin theme is registered");
+            return;
+        }
+        PluginThemeRegistry.initialize(application, config);
+    }
+
+    private static Application applicationOrReport(Context context) {
+        Application application = applicationOrNull(context);
+        if (application == null) {
+            X2cSafety.misuse("X2C.init", context == null ? "context is null"
+                    : "Context has no Application yet; call init from Application.onCreate");
+        }
+        return application;
+    }
+
+    private static Application applicationOrNull(Context context) {
+        if (context == null) return null;
+        Context candidate = context instanceof Application ? context : applicationContext(context);
+        return candidate instanceof Application ? (Application) candidate : null;
+    }
+
+    /**
+     * Binds the process once. The first host binding wins; a conflicting one is reported and
+     * ignored. A binding the runtime made itself is replaced by the host's own init.
+     */
+    private static void bind(Application candidate, ClassLoader requested, boolean byHost) {
+        ClassLoader loader = hostLoaderOrDefault(requested);
+        boolean conflict = false;
+        synchronized (LOCK) {
+            boolean same = applicationContext == candidate && hostClassLoader == loader;
+            if (applicationContext == null || (!same && byHost && !boundByHost)) {
+                SystemX2cResourceProvider provider = new SystemX2cResourceProvider(candidate);
+                if (applicationContext != candidate) {
+                    activityLifecycleRegistry = new ActivityLifecycleRegistry(candidate);
+                }
+                hostPackageName = candidate.getPackageName();
+                hostClassLoader = loader;
+                systemResourceProvider = provider;
+                // Publish last: readers of this volatile write also observe the host fields.
+                applicationContext = candidate;
+                boundByHost = byHost;
+            } else if (same) {
+                boundByHost |= byHost;
+            } else {
+                conflict = byHost;
+            }
+        }
+        if (conflict) {
+            X2cSafety.misuse("X2C.init", "X2C is already bound to another Application or "
+                    + "ClassLoader; the first binding stays in effect");
+        }
+        X2cActivityLifecycle.registerPending();
+    }
+
+    private static ClassLoader hostLoaderOrDefault(ClassLoader requested) {
+        try {
+            verifyRuntimeIdentity(Objects.requireNonNull(requested, "hostClassLoader"));
+            return requested;
+        } catch (RuntimeException unusable) {
+            X2cSafety.misuse("X2C.init", unusable);
+            return X2C.class.getClassLoader();
+        }
+    }
+
+    /**
+     * Runtime integration hook: remembers a Context that can bind X2C if the host never calls init.
+     * It does not bind by itself, so a host that initializes later keeps full control.
+     */
+    public static void offerFallbackContext(Context context) {
+        if (context != null && fallbackContext == null) fallbackContext = context;
+    }
+
+    /**
+     * Binds from {@code context} (or the fallback) when X2C is used before init, for example because
+     * init sits behind a branch this user did not take. Reported; plugin themes stay unregistered.
+     */
+    private static Context contextOrBind(Context context, String api) {
+        Context bound = applicationContext;
+        if (bound != null) return bound;
+        Application application = applicationOrNull(context);
+        if (application == null) application = applicationOrNull(fallbackContext);
+        X2cSafety.misuse(api, application == null
+                ? "X2C.init was not called and no Application is available"
+                : "X2C.init was not called; bound to the current Application without plugin themes");
+        if (application == null) return null;
+        bind(application, application.getClassLoader(), false);
+        return applicationContext;
+    }
+
+    /**
+     * The single real Application shared by host and all JAR plugins. Null (reported) only when
+     * X2C.init was never called and no plugin runtime component provides a Context.
+     */
     public static Application hostApplication() {
-        return (Application) requireContext();
+        return (Application) contextOrBind(null, "X2C.hostApplication");
     }
 
     /** Observes native Activities unchanged and plugin containers as their business delegates. */
@@ -118,13 +204,25 @@ public final class X2C {
         X2cActivityLifecycle.unregisterActivityLifecycleCallbacks(ownerClass, callback);
     }
 
-    static ActivityLifecycleRegistry activityLifecycleRegistry() {
-        requireContext(); // Acquire the host initialization's volatile publication before reading.
-        return activityLifecycleRegistry;
+    /** Null before X2C is bound. */
+    static ActivityLifecycleRegistry activityLifecycleRegistryOrNull() {
+        // Acquire the volatile publication of the binding before reading the plain field.
+        return applicationContext == null ? null : activityLifecycleRegistry;
     }
 
-    /** Registers an external plugin's defining loader before module discovery. */
+    /**
+     * Registers an external plugin's defining loader before module discovery. A loader that sees
+     * another copy of the runtime, or the host loader itself, is reported and stays unregistered.
+     */
     public static void registerPluginClassLoader(ClassLoader loader) {
+        try {
+            registerPluginLoader(loader);
+        } catch (RuntimeException rejected) {
+            X2cSafety.misuse("X2C.registerPluginClassLoader", rejected);
+        }
+    }
+
+    private static void registerPluginLoader(ClassLoader loader) {
         Objects.requireNonNull(loader, "pluginClassLoader");
         verifyRuntimeIdentity(loader);
         synchronized (LOCK) {
@@ -137,7 +235,7 @@ public final class X2C {
 
     /** Reports code ownership, not the origin of the current caller or its Context. */
     public static boolean isPlugin(Class<?> anchorClass) {
-        Objects.requireNonNull(anchorClass, "anchorClass");
+        if (anchorClass == null) return false;
         synchronized (LOCK) {
             return PLUGIN_LOADERS.contains(anchorClass.getClassLoader());
         }
@@ -165,22 +263,9 @@ public final class X2C {
         }
     }
 
-    /** Verifies that the process-wide host initialization has already completed. */
+    /** Ensures that X2C is bound; a missing host init is reported and repaired when possible. */
     public static void requireInitialized(Context context) {
-        Objects.requireNonNull(context, "context");
-        Context initializedContext = applicationContext;
-        if (initializedContext == null) {
-            throw new IllegalStateException(
-                    "X2C.init(context) must be called once from Application before using X2C");
-        }
-        Context candidate = applicationContext(context);
-        if (candidate == initializedContext) {
-            return;
-        }
-        requireSameHost(candidate.getPackageName());
-        if (candidate instanceof Application && candidate != initializedContext) {
-            throw new IllegalStateException("Context belongs to a different Application than the bound host");
-        }
+        contextOrBind(context, "X2C.requireInitialized");
     }
 
     /** Invokes a generated X2cModule through the already initialized host loader. */
@@ -190,6 +275,15 @@ public final class X2C {
 
     /** Invokes a generated X2cModule through the plugin/host loader. */
     public static void init(Context context, String moduleClassName, ClassLoader pluginClassLoader) {
+        try {
+            initModule(context, moduleClassName, pluginClassLoader);
+        } catch (RuntimeException | LinkageError failure) {
+            X2cSafety.misuse("X2C.init", failure);
+        }
+    }
+
+    private static void initModule(
+            Context context, String moduleClassName, ClassLoader pluginClassLoader) {
         requireInitialized(context);
         Objects.requireNonNull(moduleClassName, "moduleClassName");
         try {
@@ -216,15 +310,18 @@ public final class X2C {
 
     /** Initializes a generated module reflectively and returns its stable runtime-only handle. */
     public static X2cResources loadModule(Context context, String moduleClassName) {
-        init(context, moduleClassName);
-        return resources(moduleName(moduleClassName));
+        return loadModule(context, moduleClassName, requireHostClassLoader());
     }
 
     /** Initializes through the exact plugin loader and returns a handle that exposes no generated type. */
     public static X2cResources loadModule(
             Context context, String moduleClassName, ClassLoader pluginClassLoader) {
-        init(context, moduleClassName, pluginClassLoader);
-        return resources(moduleName(moduleClassName));
+        try {
+            initModule(context, moduleClassName, pluginClassLoader);
+            return findResources(moduleName(moduleClassName));
+        } catch (RuntimeException | LinkageError failure) {
+            return unavailable("X2C.loadModule", context, failure);
+        }
     }
 
     /**
@@ -242,7 +339,12 @@ public final class X2C {
         return applicationContext != null;
     }
 
+    /** The bound Application; null (reported) under the conditions of {@link #hostApplication}. */
     public static Context requireContext() {
+        return contextOrBind(null, "X2C.requireContext");
+    }
+
+    private static Context boundContext() {
         Context context = applicationContext;
         if (context == null) {
             throw new IllegalStateException("X2C.init(context) must be called before using the runtime");
@@ -250,12 +352,10 @@ public final class X2C {
         return context;
     }
 
+    /** The bound host loader, or the loader of this runtime before init. Never null. */
     public static ClassLoader requireHostClassLoader() {
         ClassLoader loader = hostClassLoader;
-        if (loader == null) {
-            throw new IllegalStateException("X2C.init(context) must be called before creating a plugin ClassLoader");
-        }
-        return loader;
+        return loader == null ? X2C.class.getClassLoader() : loader;
     }
 
     /** Creates the default plugin-first loader whose final lookup step is the host ClassLoader. */
@@ -268,7 +368,7 @@ public final class X2C {
     /** Loads from the supplied plugin loader and falls back to the initialized host loader. */
     public static Class<?> loadClass(String className, ClassLoader pluginClassLoader)
             throws ClassNotFoundException {
-        Objects.requireNonNull(className, "className");
+        if (className == null) throw new ClassNotFoundException("null");
         if (pluginClassLoader != null) {
             try {
                 return pluginClassLoader.loadClass(className);
@@ -314,7 +414,7 @@ public final class X2C {
     public static X2cResourceProvider createPluginResourceProvider(
             Context context, X2cResourceProvider plugin) {
         requireInitialized(context);
-        return new PluginFirstX2cResourceProvider(requireContext(), plugin);
+        return new PluginFirstX2cResourceProvider(boundContext(), plugin);
     }
 
     /** Clears cached host name lookups, for example after installing a dynamic feature split. */
@@ -333,6 +433,25 @@ public final class X2C {
     }
 
     public static X2cResources resources(String moduleName) {
+        try {
+            return findResources(moduleName);
+        } catch (RuntimeException failure) {
+            return unavailable("X2C.resources", null, failure);
+        }
+    }
+
+    /**
+     * Handle returned when a module cannot be resolved: names resolve against the host resource
+     * table when a Context is available, everything else behaves like a missing resource.
+     */
+    private static X2cResources unavailable(String api, Context context, Throwable failure) {
+        X2cSafety.misuse(api, failure);
+        Context usable = context == null ? applicationContext : context;
+        return X2cResources.unavailable(
+                usable == null ? null : new SystemX2cResourceProvider(usable), failure);
+    }
+
+    private static X2cResources findResources(String moduleName) {
         Objects.requireNonNull(moduleName, "moduleName");
         X2cResourceProvider provider;
         synchronized (LOCK) {
@@ -349,9 +468,9 @@ public final class X2C {
     /** Returns a runtime-only facade backed entirely by the host Android resource table. */
     public static X2cResources resources(Context context) {
         requireInitialized(context);
-        SystemX2cResourceProvider provider = systemResourceProvider;
-        if (provider == null) {
-            throw new IllegalStateException("X2C system resource provider is not initialized");
+        if (context == null) context = applicationContext;
+        if (context == null) {
+            return unavailable("X2C.resources", null, new NullPointerException("context"));
         }
         return X2cResources.system(SYSTEM_RESOURCE_MODULE + "/" + hostPackageName,
                 new SystemX2cResourceProvider(context));
@@ -364,8 +483,12 @@ public final class X2C {
      * application's regular ClassLoader; callers do not need to reference generated Java types.</p>
      */
     public static X2cResources resources(Context context, String moduleName) {
-        ensureModuleInitialized(context, moduleName);
-        return resources(moduleName);
+        try {
+            ensureModuleInitialized(context, moduleName);
+            return findResources(moduleName);
+        } catch (RuntimeException | LinkageError failure) {
+            return unavailable("X2C.resources", context, failure);
+        }
     }
 
     /** Automatically discovers the module owning an anchor class using the initialized Context. */
@@ -378,6 +501,14 @@ public final class X2C {
      * This is the preferred entry point for normal AAR business code.
      */
     public static X2cResources resources(Context context, Class<?> anchorClass) {
+        try {
+            return findResources(context, anchorClass);
+        } catch (RuntimeException | LinkageError failure) {
+            return unavailable("X2C.resources", context, failure);
+        }
+    }
+
+    private static X2cResources findResources(Context context, Class<?> anchorClass) {
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(anchorClass, "anchorClass");
         requireInitialized(context);
@@ -410,7 +541,7 @@ public final class X2C {
                 MODULES_BY_ANCHOR.put(anchorClass, moduleName);
             }
         }
-        return resources(moduleName);
+        return findResources(moduleName);
     }
 
     /** Called by generated X2cModule classes. IDs are isolated by module name. */
@@ -450,7 +581,7 @@ public final class X2C {
     }
 
     public static void unregisterModule(String moduleName) {
-        Objects.requireNonNull(moduleName, "moduleName");
+        if (moduleName == null) return;
         synchronized (LOCK) {
             Iterator<Map.Entry<Integer, Map<String, RegisteredLayout>>> iterator =
                     LAYOUTS.entrySet().iterator();
@@ -489,9 +620,53 @@ public final class X2C {
         X2cImages.unregisterModule(moduleName);
     }
 
+    /** One of the three ways to address a generated layout. */
+    private static final class LayoutKey {
+        final String moduleName;
+        final String layoutName;
+        final int layoutId;
+        final boolean byName;
+
+        LayoutKey(String moduleName, int layoutId) {
+            this.moduleName = moduleName;
+            this.layoutName = null;
+            this.layoutId = layoutId;
+            this.byName = false;
+        }
+
+        LayoutKey(String moduleName, String layoutName) {
+            this.moduleName = moduleName;
+            this.layoutName = layoutName;
+            this.layoutId = 0;
+            this.byName = true;
+        }
+
+        RegisteredLayout require(Context context) {
+            if (byName) return requireNamedLayout(context, moduleName, layoutName);
+            if (moduleName != null) return requireModuleLayout(context, moduleName, layoutId);
+            return requireLayout(layoutId);
+        }
+
+        @Override public String toString() {
+            return byName ? layoutName : String.format("0x%08X", layoutId);
+        }
+    }
+
+    /** Reports and throws when the layout does not exist; null only for a null name. */
+    private static RegisteredLayout findLayout(Context context, LayoutKey key) {
+        if (key.byName && key.layoutName == null) {
+            X2cSafety.misuse("X2C layout lookup", "layoutName is null; an empty View is used");
+            return null;
+        }
+        try {
+            return key.require(context);
+        } catch (RuntimeException missing) {
+            throw X2cSafety.missingResource(key.moduleName, "layout", key.toString(), missing);
+        }
+    }
+
     public static void setContentView(Activity activity, int layoutId) {
-        Objects.requireNonNull(activity, "activity");
-        setGeneratedContentView(activity, requireLayout(layoutId));
+        setGeneratedContentView(activity, new LayoutKey(null, layoutId));
     }
 
     /**
@@ -499,31 +674,36 @@ public final class X2C {
      * name from the host Android resource table.
      */
     public static void setContentView(Activity activity, String layoutName) {
-        Objects.requireNonNull(activity, "activity");
-        Objects.requireNonNull(layoutName, "layoutName");
+        if (activity == null) {
+            X2cSafety.misuse("X2C.setContentView", "activity is null");
+            return;
+        }
         resources(activity, activity.getClass()).setContentView(activity, layoutName);
     }
 
     public static void setContentView(Activity activity, String moduleName, String layoutName) {
-        Objects.requireNonNull(activity, "activity");
         setGeneratedContentView(
-                activity, requireNamedLayout(activity, moduleName, layoutName));
+                activity, new LayoutKey(moduleName, layoutName));
     }
 
     public static void setContentView(Activity activity, String moduleName, int layoutId) {
-        Objects.requireNonNull(activity, "activity");
-        setGeneratedContentView(
-                activity, requireModuleLayout(activity, moduleName, layoutId));
+        setGeneratedContentView(activity, new LayoutKey(moduleName, layoutId));
     }
 
-    private static void setGeneratedContentView(
-            Activity activity, RegisteredLayout registered) {
-        View contentRoot = activity.getWindow().getDecorView().findViewById(android.R.id.content);
-        if (!(contentRoot instanceof ViewGroup)) {
-            throw new IllegalStateException(
-                    "Activity window has no ViewGroup with android.R.id.content");
+    private static void setGeneratedContentView(Activity activity, LayoutKey key) {
+        if (activity == null) {
+            X2cSafety.misuse("X2C.setContentView", "activity is null");
+            return;
         }
-        View view = createView(activity, registered, (ViewGroup) contentRoot);
+        RegisteredLayout registered = findLayout(activity, key);
+        if (registered == null) {
+            activity.setContentView(new FrameLayout(activity));
+            return;
+        }
+        // Without a ViewGroup content root the layout keeps its own generic LayoutParams.
+        View contentRoot = activity.getWindow().getDecorView().findViewById(android.R.id.content);
+        View view = createView(activity, registered,
+                contentRoot instanceof ViewGroup ? (ViewGroup) contentRoot : null);
         ViewGroup.LayoutParams params = view.getLayoutParams();
         if (params == null) {
             activity.setContentView(view);
@@ -537,12 +717,7 @@ public final class X2C {
     }
 
     public static View inflate(Context context, int layoutId, ViewGroup parent, boolean attachToRoot) {
-        Objects.requireNonNull(context, "context");
-        if (attachToRoot && parent == null) {
-            throw new IllegalArgumentException("attachToRoot requires a non-null parent");
-        }
-        View view = createView(context, requireLayout(layoutId), parent);
-        return attach(view, parent, attachToRoot);
+        return inflate(context, new LayoutKey(null, layoutId), parent, attachToRoot);
     }
 
     public static View inflate(
@@ -551,13 +726,8 @@ public final class X2C {
             String layoutName,
             ViewGroup parent,
             boolean attachToRoot) {
-        Objects.requireNonNull(context, "context");
-        if (attachToRoot && parent == null) {
-            throw new IllegalArgumentException("attachToRoot requires a non-null parent");
-        }
-        View view = createView(
-                context, requireNamedLayout(context, moduleName, layoutName), parent);
-        return attach(view, parent, attachToRoot);
+        return inflate(context, new LayoutKey(moduleName, layoutName),
+                parent, attachToRoot);
     }
 
     public static View inflate(
@@ -571,19 +741,31 @@ public final class X2C {
             int layoutId,
             ViewGroup parent,
             boolean attachToRoot) {
-        Objects.requireNonNull(context, "context");
-        if (attachToRoot && parent == null) {
-            throw new IllegalArgumentException("attachToRoot requires a non-null parent");
-        }
-        return attach(
-                createView(context, requireModuleLayout(context, moduleName, layoutId), parent),
-                parent,
-                attachToRoot);
+        return inflate(context, new LayoutKey(moduleName, layoutId), parent, attachToRoot);
     }
 
     public static View inflate(
             Context context, String moduleName, int layoutId, ViewGroup parent) {
         return inflate(context, moduleName, layoutId, parent, parent != null);
+    }
+
+    /** Null only when there is neither a Context nor a parent to take it from. */
+    private static View inflate(
+            Context context, LayoutKey key, ViewGroup parent, boolean attachToRoot) {
+        Context usable = inflationContext(context, parent);
+        if (usable == null) return null;
+        if (attachToRoot && parent == null) {
+            X2cSafety.misuse("X2C.inflate", "attachToRoot requires a parent; not attached");
+        }
+        RegisteredLayout registered = findLayout(usable, key);
+        return attach(registered == null ? new FrameLayout(usable)
+                : createView(usable, registered, parent), parent, attachToRoot);
+    }
+
+    private static Context inflationContext(Context context, ViewGroup parent) {
+        if (context != null) return context;
+        X2cSafety.misuse("X2C.inflate", "context is null");
+        return parent == null ? null : parent.getContext();
     }
 
     /**
@@ -604,19 +786,24 @@ public final class X2C {
     }
 
     public static View inflate(LayoutInflater inflater, int layoutId, ViewGroup parent) {
-        Objects.requireNonNull(inflater, "inflater");
-        return inflate(inflater.getContext(), layoutId, parent, parent != null);
+        return inflate(inflater, layoutId, parent, parent != null);
     }
 
     public static View inflate(
             LayoutInflater inflater, int layoutId, ViewGroup parent, boolean attachToRoot) {
-        Objects.requireNonNull(inflater, "inflater");
-        return inflate(inflater.getContext(), layoutId, parent, attachToRoot);
+        return inflate(inflater == null ? null : inflater.getContext(),
+                layoutId, parent, attachToRoot);
     }
 
     public static View getView(Context context, int layoutId) {
-        Objects.requireNonNull(context, "context");
-        return requireLayout(layoutId).factory.create(context);
+        return getView(context, new LayoutKey(null, layoutId));
+    }
+
+    private static View getView(Context context, LayoutKey key) {
+        Context usable = inflationContext(context, null);
+        if (usable == null) return null;
+        RegisteredLayout registered = findLayout(usable, key);
+        return registered == null ? new FrameLayout(usable) : registered.factory.create(usable);
     }
 
     private static RegisteredLayout requireLayout(int layoutId) {
@@ -641,8 +828,7 @@ public final class X2C {
     }
 
     public static View getView(Context context, String moduleName, String layoutName) {
-        Objects.requireNonNull(context, "context");
-        return requireNamedLayout(context, moduleName, layoutName).factory.create(context);
+        return getView(context, new LayoutKey(moduleName, layoutName));
     }
 
     private static RegisteredLayout requireNamedLayout(
@@ -663,8 +849,7 @@ public final class X2C {
     }
 
     public static View getView(Context context, String moduleName, int layoutId) {
-        Objects.requireNonNull(context, "context");
-        return requireModuleLayout(context, moduleName, layoutId).factory.create(context);
+        return getView(context, new LayoutKey(moduleName, layoutId));
     }
 
     private static RegisteredLayout requireModuleLayout(
@@ -714,7 +899,7 @@ public final class X2C {
         if (loader == null) {
             loader = X2C.class.getClassLoader();
         }
-        init(context, moduleName + ".X2cModule", loader);
+        initModule(context, moduleName + ".X2cModule", loader);
         synchronized (LOCK) {
             if (!RESOURCE_PROVIDERS.containsKey(moduleName)) {
                 throw new IllegalStateException(
@@ -736,25 +921,6 @@ public final class X2C {
         if (context instanceof Application) return context;
         Context application = context.getApplicationContext();
         return application == null ? context : application;
-    }
-
-    private static Application requireApplication(Context context) {
-        Objects.requireNonNull(context, "context");
-        Context candidate = context instanceof Application ? context : applicationContext(context);
-        if (!(candidate instanceof Application)) {
-            throw new IllegalStateException(
-                    "Initialize X2C with the real host Application after it is ready");
-        }
-        return (Application) candidate;
-    }
-
-    private static void requireSameHost(String packageName) {
-        String initializedPackage = hostPackageName;
-        if (initializedPackage != null && !initializedPackage.equals(packageName)) {
-            throw new IllegalStateException(
-                    "X2C is already initialized for " + initializedPackage
-                            + "; cannot bind " + packageName);
-        }
     }
 
     private static String discoverModuleOrNull(Context context, Class<?> anchorClass) {
@@ -785,8 +951,13 @@ public final class X2C {
     }
 
     static void setSystemContentView(Activity activity, String layoutName) {
-        Objects.requireNonNull(activity, "activity");
-        activity.setContentView(requireSystemIdentifier(activity, "layout", layoutName));
+        if (activity == null) {
+            X2cSafety.misuse("X2C.setContentView", "activity is null");
+            return;
+        }
+        int layoutId = findSystemLayout(activity, layoutName);
+        if (layoutId == 0) activity.setContentView(new FrameLayout(activity));
+        else activity.setContentView(layoutId);
     }
 
     static View getSystemView(Context context, String layoutName) {
@@ -795,22 +966,31 @@ public final class X2C {
 
     static View inflateSystem(
             Context context, String layoutName, ViewGroup parent, boolean attachToRoot) {
-        Objects.requireNonNull(context, "context");
-        Objects.requireNonNull(layoutName, "layoutName");
+        Context usable = inflationContext(context, parent);
+        if (usable == null) return null;
         if (attachToRoot && parent == null) {
-            throw new IllegalArgumentException("attachToRoot requires a non-null parent");
+            X2cSafety.misuse("X2C.inflate", "attachToRoot requires a parent; not attached");
+            attachToRoot = false;
         }
-        int layoutId = requireSystemIdentifier(context, "layout", layoutName);
-        return LayoutInflater.from(context).inflate(layoutId, parent, attachToRoot);
+        int layoutId = findSystemLayout(usable, layoutName);
+        return layoutId == 0 ? attach(new FrameLayout(usable), parent, attachToRoot)
+                : LayoutInflater.from(usable).inflate(layoutId, parent, attachToRoot);
     }
 
-    private static int requireSystemIdentifier(Context context, String type, String name) {
+    /** Reports and throws when the host has no such layout; 0 only for a null name. */
+    private static int findSystemLayout(Context context, String name) {
         requireInitialized(context);
-        SystemX2cResourceProvider provider = systemResourceProvider;
-        if (provider == null) {
-            throw new IllegalStateException("X2C system resource provider is not initialized");
+        if (name == null) {
+            X2cSafety.misuse("X2C layout lookup", "layoutName is null; an empty View is used");
+            return 0;
         }
-        return provider.getIdentifier(type, name);
+        SystemX2cResourceProvider provider = systemResourceProvider;
+        if (provider == null) provider = new SystemX2cResourceProvider(context);
+        try {
+            return provider.getIdentifier("layout", name);
+        } catch (RuntimeException missing) {
+            throw X2cSafety.missingResource(SYSTEM_RESOURCE_MODULE, "layout", name, missing);
+        }
     }
 
     private static String initializeBootstrap(

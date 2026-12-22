@@ -31,6 +31,8 @@ public final class PluginActivityManager {
      * still-parcelled child Bundle whose ClassLoader is set before first access.
      */
     static final String STATE_PLUGIN = "dev.x2c.plugin.state.PLUGIN";
+    /** Plugin versionCode that wrote {@link #STATE_PLUGIN}; 0 when the host manages delivery. */
+    static final String STATE_VERSION = "dev.x2c.plugin.state.VERSION";
     private static final int SLOTS_PER_LAUNCH_MODE = 8;
     private static final Object LOCK = new Object();
     private static final Map<String, InstalledPlugin> PLUGINS =
@@ -66,15 +68,9 @@ public final class PluginActivityManager {
         Objects.requireNonNull(registry, "registry");
         PluginActivityInfo[] activities = Objects.requireNonNull(
                 registry.activities(), "Plugin Activity registry returned null activities");
-        if (activities.length > 128) {
-            throw new IllegalStateException(
-                    "Plugin declares more than 128 Activities, exceeding the host container pool");
-        }
         Set<String> names = new HashSet<String>();
         Set<String> routes = new HashSet<String>();
         boolean hasEntry = false;
-        int[][] familyLaunchModeCounts = new int[
-                ContainerFamily.values().length][PluginLaunchMode.values().length];
         for (PluginActivityInfo activity : activities) {
             if (activity == null) {
                 throw new IllegalStateException("Plugin Activity registry contains null metadata");
@@ -82,15 +78,6 @@ public final class PluginActivityManager {
             String className = requireText(activity.className, "Activity className");
             Objects.requireNonNull(activity.launchMode, "Activity launchMode");
             Objects.requireNonNull(activity.windowProfile, "Activity windowProfile");
-            ContainerFamily family = family(activity);
-            int launchModeCount = ++familyLaunchModeCounts[family.ordinal()]
-                    [activity.launchMode.ordinal()];
-            if (launchModeCount > SLOTS_PER_LAUNCH_MODE) {
-                throw new IllegalStateException(
-                        "Plugin declares more than " + SLOTS_PER_LAUNCH_MODE + ' '
-                                + family + ' ' + activity.launchMode
-                                + " Activities, exceeding the host container pool");
-            }
             if (!activity.themeKey.isEmpty()) {
                 PluginThemeRegistry.validateThemeKey(activity.themeKey);
             }
@@ -133,8 +120,17 @@ public final class PluginActivityManager {
 
     /** Plugin ID carried by a container Intent, for diagnostics only. */
     static String pluginIdOrNull(Intent containerIntent) {
+        return extraOrNull(containerIntent, EXTRA_PLUGIN_ID);
+    }
+
+    /** Activity class carried by a container Intent, or null. */
+    static String targetOrNull(Intent containerIntent) {
+        return extraOrNull(containerIntent, EXTRA_TARGET_ACTIVITY);
+    }
+
+    private static String extraOrNull(Intent intent, String name) {
         try {
-            return containerIntent == null ? null : containerIntent.getStringExtra(EXTRA_PLUGIN_ID);
+            return intent == null ? null : intent.getStringExtra(name);
         } catch (RuntimeException unreadable) {
             return null;
         }
@@ -148,6 +144,12 @@ public final class PluginActivityManager {
         }
     }
 
+    /**
+     * Starts an installed plugin Activity. Whether a delivered plugin is installed and still declares
+     * the page depends on the server configuration, so a page that cannot be opened is reported as
+     * {@code x2c.plugin.activity} / {@code COMPONENT_UNAVAILABLE} instead of throwing. Use
+     * {@link X2cRouter} when the caller needs the result.
+     */
     @SuppressLint("IntentWithNullActionLaunch") // This is payload data, not the launched Intent.
     public static void startActivity(
             Context context, String pluginId, String activityClassName) {
@@ -155,6 +157,20 @@ public final class PluginActivityManager {
     }
 
     public static void startActivity(
+            Context context,
+            String pluginId,
+            String activityClassName,
+            Intent pluginIntent,
+            Bundle options) {
+        try {
+            launch(context, pluginId, activityClassName, pluginIntent, options);
+        } catch (RuntimeException unavailable) {
+            RuntimeReports.componentUnavailable("activity", context, pluginId, unavailable);
+        }
+    }
+
+    /** {@link #startActivity} for callers that handle the failure themselves. */
+    static void launch(
             Context context,
             String pluginId,
             String activityClassName,
@@ -171,6 +187,21 @@ public final class PluginActivityManager {
 
     /** Starts any installed plugin Activity and forwards its result to the host or plugin caller. */
     public static void startActivityForResult(
+            Activity source,
+            String pluginId,
+            String activityClassName,
+            Intent pluginIntent,
+            int requestCode,
+            Bundle options) {
+        try {
+            launchForResult(
+                    source, pluginId, activityClassName, pluginIntent, requestCode, options);
+        } catch (RuntimeException unavailable) {
+            RuntimeReports.componentUnavailable("activity", source, pluginId, unavailable);
+        }
+    }
+
+    static void launchForResult(
             Activity source,
             String pluginId,
             String activityClassName,
@@ -201,9 +232,31 @@ public final class PluginActivityManager {
             source.requireContainer().startActivityForResult(intent, requestCode, options);
             return;
         }
-        Intent containerIntent = containerIntent(
-                source.requireContainer(), source.getPluginId(), target, intent);
-        source.requireContainer().startActivityForResult(containerIntent, requestCode, options);
+        startActivityForResult(
+                source, source.getPluginId(), target, intent, requestCode, options);
+    }
+
+    /**
+     * Replaces Intents that target Activities of {@code pluginId} with container Intents; every other
+     * Intent is kept. Returns null (reported) when a target cannot be routed.
+     */
+    static Intent[] routeActivities(Context launcher, String pluginId, Intent[] intents) {
+        Objects.requireNonNull(intents, "intents");
+        Intent[] routed = new Intent[intents.length];
+        try {
+            for (int index = 0; index < intents.length; index++) {
+                String target = targetForPlugin(pluginId, intents[index]);
+                routed[index] = target == null ? intents[index]
+                        : containerIntent(launcher, pluginId, target, intents[index]);
+                if (index == 0 && target != null && !(launcher instanceof Activity)) {
+                    routed[index].addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                }
+            }
+            return routed;
+        } catch (RuntimeException unavailable) {
+            RuntimeReports.componentUnavailable("activity", launcher, pluginId, unavailable);
+            return null;
+        }
     }
 
     static PluginActivity createDelegate(PluginContainerActivity container, Intent containerIntent) {
@@ -232,6 +285,10 @@ public final class PluginActivityManager {
     private static void claimContainer(
             PluginContainerActivity container, String pluginId, PluginActivityInfo info) {
         PluginContainerPool.Location location = PluginContainerPool.locate(container.getClass());
+        if (location != null) {
+            container.slotCounted = true;
+            SLOTS.containerCreated(location.family, location.mode, location.slot);
+        }
         if (location == null
                 || location.mode == PluginLaunchMode.STANDARD
                 || location.mode != info.launchMode
@@ -242,14 +299,18 @@ public final class PluginActivityManager {
         SLOTS.claim(pluginId, info.className, location.family, location.mode, location.slot);
     }
 
-    /** Called from a finishing container; only single-instance modes have exact ownership. */
-    static void releaseContainer(PluginContainerActivity container, Intent containerIntent) {
+    /** Called from every container's onDestroy; a finishing instance also gives up its slot. */
+    static void containerDestroyed(PluginContainerActivity container, Intent containerIntent) {
         PluginContainerPool.Location location = PluginContainerPool.locate(container.getClass());
-        if (location == null || !PluginSlotAllocator.isPersisted(location.mode)) return;
-        String pluginId = containerIntent == null
-                ? null : containerIntent.getStringExtra(EXTRA_PLUGIN_ID);
-        String target = containerIntent == null
-                ? null : containerIntent.getStringExtra(EXTRA_TARGET_ACTIVITY);
+        if (location == null) return;
+        if (container.slotCounted) {
+            container.slotCounted = false;
+            SLOTS.containerDestroyed(location.family, location.mode, location.slot);
+        }
+        // Only single-instance modes have exact ownership.
+        if (!container.isFinishing() || !PluginSlotAllocator.isPersisted(location.mode)) return;
+        String pluginId = extraOrNull(containerIntent, EXTRA_PLUGIN_ID);
+        String target = extraOrNull(containerIntent, EXTRA_TARGET_ACTIVITY);
         if (pluginId == null || target == null) return;
         ensureSlotStore(container);
         SLOTS.release(pluginId, target, location.family, location.mode, location.slot);
@@ -290,9 +351,17 @@ public final class PluginActivityManager {
         container.startActivity(relaunch);
     }
 
-    /** Extracts the plugin-owned saved state and binds it to the plugin ClassLoader. */
-    static Bundle pluginState(Bundle containerState, ClassLoader pluginClassLoader) {
-        if (containerState == null) return null;
+    /**
+     * Extracts the plugin-owned saved state and binds it to the plugin ClassLoader. State written by
+     * another plugin version is dropped: its Parcelables and View hierarchy may no longer exist, and
+     * reading them would crash the page again on every restore.
+     */
+    static Bundle pluginState(
+            Bundle containerState, ClassLoader pluginClassLoader, long versionCode) {
+        if (containerState == null
+                || containerState.getLong(STATE_VERSION, versionCode) != versionCode) {
+            return null;
+        }
         Bundle nested = containerState.getBundle(STATE_PLUGIN);
         Bundle state = nested == null ? containerState : nested;
         state.setClassLoader(pluginClassLoader);
@@ -369,8 +438,13 @@ public final class PluginActivityManager {
         ComponentName component = intent.getComponent();
         if (component == null) return null;
         String target = component.getClassName();
-        InstalledPlugin installed = requirePlugin(pluginId);
-        return installed.activities.containsKey(target) ? target : null;
+        InstalledPlugin installed;
+        synchronized (LOCK) {
+            installed = PLUGINS.get(pluginId);
+        }
+        // Threads of a plugin whose installation failed can still hold its Context. Treat their
+        // explicit launches as plugin launches, which are reported instead of thrown.
+        return installed == null || installed.activities.containsKey(target) ? target : null;
     }
 
     private static InstalledPlugin requirePlugin(String pluginId) {
@@ -388,8 +462,18 @@ public final class PluginActivityManager {
             String target,
             ContainerFamily family,
             PluginLaunchMode mode) {
-        return PluginContainerPool.container(
-                family, mode, SLOTS.allocate(pluginId, target, family, mode));
+        int slot = SLOTS.allocate(pluginId, target, family, mode);
+        if (slot == PluginSlotAllocator.NO_SLOT) {
+            // Open the page without its singleTask/singleInstance semantics rather than not at all.
+            RuntimeReports.contained("x2c.plugin.container.slots",
+                    dev.x2c.runtime.X2cEvent.ErrorCodes.CONTAINER_POOL_EXHAUSTED, pluginId,
+                    new IllegalStateException("Every " + family + ' ' + mode
+                            + " container is in use; " + target + " opens as STANDARD"),
+                    null);
+            mode = PluginLaunchMode.STANDARD;
+            slot = SLOTS.allocate(pluginId, target, family, mode);
+        }
+        return PluginContainerPool.container(family, mode, slot);
     }
 
     static ContainerFamily family(PluginActivityInfo info) {

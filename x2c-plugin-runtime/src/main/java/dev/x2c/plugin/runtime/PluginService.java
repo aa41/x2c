@@ -96,8 +96,20 @@ public abstract class PluginService extends Service {
     @TargetApi(29)
     public final void startPluginForeground(
             int id, Notification notification, int foregroundServiceType) {
-        requireApi(29, "Service.startForeground(id, notification, type)");
-        requireContainer().startForeground(id, notification, foregroundServiceType);
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                requireContainer().startForeground(id, notification, foregroundServiceType);
+                return;
+            } catch (IllegalArgumentException typeNotDeclared) {
+                // The type must be a subset of what the host Manifest declares for this slot, which
+                // a later delivered plugin cannot know. Fall back to the declared types; not
+                // entering the foreground at all would make the system kill the process.
+                RuntimeReports.contained("x2c.plugin.service",
+                        dev.x2c.runtime.X2cEvent.ErrorCodes.UNSUPPORTED_COMPONENT_API,
+                        pluginId, typeNotDeclared, container);
+            }
+        }
+        requireContainer().startForeground(id, notification);
     }
 
     public final void stopPluginForeground(boolean removeNotification) {
@@ -106,8 +118,8 @@ public abstract class PluginService extends Service {
 
     @TargetApi(24)
     public final void stopPluginForeground(int flags) {
-        requireApi(24, "Service.stopForeground(flags)");
-        requireContainer().stopForeground(flags);
+        if (Build.VERSION.SDK_INT >= 24) requireContainer().stopForeground(flags);
+        else requireContainer().stopForeground((flags & STOP_FOREGROUND_REMOVE) != 0);
     }
 
     @Override public ComponentName startService(Intent intent) {
@@ -165,11 +177,5 @@ public abstract class PluginService extends Service {
             throw new IllegalStateException("Plugin Service has not been attached to a container");
         }
         return container;
-    }
-
-    private static void requireApi(int api, String operation) {
-        if (Build.VERSION.SDK_INT < api) {
-            throw new UnsupportedOperationException(operation + " requires Android API " + api + '+');
-        }
     }
 }

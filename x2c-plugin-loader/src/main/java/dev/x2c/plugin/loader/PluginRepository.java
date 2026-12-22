@@ -3,6 +3,7 @@ package dev.x2c.plugin.loader;
 import dev.x2c.runtime.X2cEvent;
 import dev.x2c.runtime.X2cEvent.ErrorCodes;
 import dev.x2c.runtime.X2cMonitor;
+import dev.x2c.runtime.X2cSafety;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -97,6 +98,7 @@ public final class PluginRepository {
     private static final Cancellation NEVER = new Cancellation() {
         @Override public boolean isCancelled() { return false; }
     };
+    private static final String CRASH_GUARD_DIRECTORY = ".crash-guard";
     private static final String CONFIRMED_FILE = "confirmed.properties";
 
     private final PluginStore store;
@@ -117,7 +119,9 @@ public final class PluginRepository {
      *     Extracted native libraries count towards {@code diskQuotaBytes}.
      */
     public PluginRepository(File root, Config config, List<String> nativeAbis) {
-        this.config = Objects.requireNonNull(config, "config");
+        // Without a publisher key every payload is rejected, so a missing config fails closed.
+        this.config = config == null ? Config.builder(null, 1L).build() : config;
+        config = this.config;
         this.store = new PluginStore(root, nativeAbis, config.diskQuotaBytes);
     }
 
@@ -132,60 +136,103 @@ public final class PluginRepository {
     /**
      * Applies the server configuration for this launch: cleans up everything it no longer names,
      * downloads/verifies missing payloads, persists the confirmed set and activates it. Blocking.
+     *
+     * <p>Null entries are reported and skipped. A null list means the host has no usable server
+     * answer (an empty list would disable every plugin): it is reported, changes nothing and
+     * returns a result without outcomes.</p>
      */
     public SyncResult applyConfig(List<PluginSpec> specs, Cancellation cancellation) {
-        Objects.requireNonNull(specs, "specs");
+        if (specs == null) {
+            reportInvalidConfig("Plugin configuration is null");
+            return new SyncResult(new LinkedHashMap<String, Outcome>());
+        }
+        List<PluginSpec> present = new ArrayList<PluginSpec>(specs.size());
+        for (PluginSpec spec : specs) {
+            if (spec == null) reportInvalidConfig("Plugin configuration contains a null entry");
+            else present.add(spec);
+        }
+        specs = present;
         Cancellation cancel = cancellation == null ? NEVER : cancellation;
         synchronized (syncLock) {
-            long started = System.nanoTime();
-            Map<String, Outcome> outcomes = new LinkedHashMap<String, Outcome>();
-            Map<String, PluginSpec> accepted = new LinkedHashMap<String, PluginSpec>();
-            for (PluginSpec spec : specs) {
-                if (accepted.containsKey(spec.pluginId)) {
-                    PluginException duplicate = new PluginException(ErrorCodes.CONFIG_INVALID,
-                            "Duplicate plugin in configuration: " + spec.pluginId);
-                    report("x2c.plugin.sync", spec, duplicate, -1L);
-                    outcomes.put(spec.pluginId + "#duplicate", failed(spec, duplicate));
-                    continue;
+            try {
+                return applyConfigLocked(specs, cancel);
+            } catch (Throwable unexpected) {
+                // Runs on the SDK's own thread, where any escaping error kills the host.
+                // Last resort: an SDK bug or an unexpected environment must fail this sync, not
+                // the host process. The previous activation (if any) stays in effect.
+                X2cMonitor.report(X2cEvent.builder("x2c.plugin.config")
+                        .failure(ErrorCodes.INTERNAL_ERROR, unexpected));
+                Map<String, Outcome> outcomes = new LinkedHashMap<String, Outcome>();
+                for (PluginSpec spec : specs) {
+                    outcomes.put(spec.pluginId, failed(spec, internalError(spec, unexpected)));
                 }
-                accepted.put(spec.pluginId, spec);
-                if (!isAllowedUrl(spec.payloadUrl)) {
-                    PluginException cleartext = new PluginException(ErrorCodes.CONFIG_INVALID,
-                            "Plugin payload URL must not use cleartext HTTP: " + spec.payloadUrl);
-                    report("x2c.plugin.sync", spec, cleartext, -1L);
-                    outcomes.put(spec.pluginId, failed(spec, cleartext));
-                }
+                return new SyncResult(outcomes);
             }
-            cleanup(accepted.values());
-            Map<String, ActiveEntry> nextActive = new LinkedHashMap<String, ActiveEntry>();
-            for (PluginSpec spec : accepted.values()) {
-                if (outcomes.containsKey(spec.pluginId)) continue;
-                Outcome outcome = sync(spec, cancel);
-                outcomes.put(spec.pluginId, outcome);
-                if (outcome.state != State.FAILED) {
-                    nextActive.put(spec.pluginId, new ActiveEntry(
-                            spec.descriptor, spec.signature, spec.entryClassName));
-                }
-            }
-            synchronized (this) {
-                active = nextActive;
-            }
-            persistConfirmed(nextActive);
-            int ready = 0, pending = 0, failedCount = 0;
-            for (Outcome outcome : outcomes.values()) {
-                if (outcome.state == State.READY) ready++;
-                else if (outcome.state == State.PENDING_RESTART) pending++;
-                else failedCount++;
-            }
-            X2cMonitor.report(X2cEvent.builder("x2c.plugin.config")
-                    .status(failedCount == 0 ? X2cEvent.Status.SUCCESS : X2cEvent.Status.INFO)
-                    .durationMs(elapsedMs(started))
-                    .attribute("configured", specs.size())
-                    .attribute("ready", ready)
-                    .attribute("pendingRestart", pending)
-                    .attribute("failed", failedCount));
-            return new SyncResult(outcomes);
         }
+    }
+
+    private static void reportInvalidConfig(String message) {
+        X2cMonitor.report(X2cEvent.builder("x2c.plugin.config").failure(ErrorCodes.CONFIG_INVALID,
+                new PluginException(ErrorCodes.CONFIG_INVALID, message)));
+    }
+
+    private SyncResult applyConfigLocked(List<PluginSpec> specs, Cancellation cancel) {
+        long started = System.nanoTime();
+        Map<String, Outcome> outcomes = new LinkedHashMap<String, Outcome>();
+        Map<String, PluginSpec> accepted = new LinkedHashMap<String, PluginSpec>();
+        for (PluginSpec spec : specs) {
+            if (accepted.containsKey(spec.pluginId)) {
+                PluginException duplicate = new PluginException(ErrorCodes.CONFIG_INVALID,
+                        "Duplicate plugin in configuration: " + spec.pluginId);
+                report("x2c.plugin.sync", spec, duplicate, -1L);
+                outcomes.put(spec.pluginId + "#duplicate", failed(spec, duplicate));
+                continue;
+            }
+            accepted.put(spec.pluginId, spec);
+            if (!isAllowedUrl(spec.payloadUrl)) {
+                PluginException cleartext = new PluginException(ErrorCodes.CONFIG_INVALID,
+                        "Plugin payload URL must not use cleartext HTTP: " + spec.payloadUrl);
+                report("x2c.plugin.sync", spec, cleartext, -1L);
+                outcomes.put(spec.pluginId, failed(spec, cleartext));
+            }
+        }
+        cleanup(accepted.values());
+        Map<String, ActiveEntry> nextActive = new LinkedHashMap<String, ActiveEntry>();
+        for (PluginSpec spec : accepted.values()) {
+            if (outcomes.containsKey(spec.pluginId)) continue;
+            Outcome outcome;
+            try {
+                outcome = sync(spec, cancel);
+            } catch (Throwable unexpected) {
+                // One bad spec must not abort the others or skip persistConfirmed.
+                PluginException failure = internalError(spec, unexpected);
+                report("x2c.plugin.sync", spec, failure, -1L);
+                outcome = failed(spec, failure);
+            }
+            outcomes.put(spec.pluginId, outcome);
+            if (outcome.state != State.FAILED) {
+                nextActive.put(spec.pluginId, new ActiveEntry(
+                        spec.descriptor, spec.signature, spec.entryClassName));
+            }
+        }
+        synchronized (this) {
+            active = nextActive;
+        }
+        persistConfirmed(nextActive);
+        int ready = 0, pending = 0, failedCount = 0;
+        for (Outcome outcome : outcomes.values()) {
+            if (outcome.state == State.READY) ready++;
+            else if (outcome.state == State.PENDING_RESTART) pending++;
+            else failedCount++;
+        }
+        X2cMonitor.report(X2cEvent.builder("x2c.plugin.config")
+                .status(failedCount == 0 ? X2cEvent.Status.SUCCESS : X2cEvent.Status.INFO)
+                .durationMs(elapsedMs(started))
+                .attribute("configured", specs.size())
+                .attribute("ready", ready)
+                .attribute("pendingRestart", pending)
+                .attribute("failed", failedCount));
+        return new SyncResult(outcomes);
     }
 
     /**
@@ -200,7 +247,15 @@ public final class PluginRepository {
         Map<String, ActiveEntry> confirmed = new LinkedHashMap<String, ActiveEntry>();
         Properties properties = readConfirmed();
         String hostVersion = properties.getProperty("hostVersionCode");
-        if (hostVersion != null && Long.parseLong(hostVersion) != config.hostVersionCode) {
+        boolean hasPlugins = !split(properties.getProperty("plugins", "")).isEmpty();
+        if (hasPlugins && parseLongOrNull(hostVersion) == null) {
+            // Fail closed: without a readable host version the record cannot be bound to this
+            // host build.
+            X2cMonitor.report(X2cEvent.builder("x2c.plugin.fallback")
+                    .failure(ErrorCodes.CONFIG_INVALID, null)
+                    .attribute("confirmedHostVersionCode", String.valueOf(hostVersion)));
+        } else if (hostVersion != null
+                && !Long.valueOf(config.hostVersionCode).equals(parseLongOrNull(hostVersion))) {
             X2cMonitor.report(X2cEvent.builder("x2c.plugin.fallback")
                     .failure(ErrorCodes.HOST_VERSION_CHANGED, null)
                     .attribute("confirmedHostVersionCode", hostVersion)
@@ -219,7 +274,7 @@ public final class PluginRepository {
                     String entry = properties.getProperty(pluginId + ".entry", "");
                     confirmed.put(pluginId, new ActiveEntry(
                             descriptor, signature, entry.isEmpty() ? null : entry));
-                } catch (IOException error) {
+                } catch (IOException | RuntimeException error) {
                     X2cMonitor.report(X2cEvent.builder("x2c.plugin.fallback")
                             .plugin(pluginId, 0L)
                             .failure(ErrorCodes.INSTALLED_PAYLOAD_INVALID, error));
@@ -242,6 +297,23 @@ public final class PluginRepository {
     /** Whether the configuration (or timeout fallback) for this process allows {@code pluginId}. */
     public synchronized boolean isActive(String pluginId) {
         return active != null && active.containsKey(pluginId);
+    }
+
+    /** versionCode this process may load for {@code pluginId}, or 0 when it is not active. */
+    public synchronized long activeVersion(String pluginId) {
+        ActiveEntry entry = active == null ? null : active.get(pluginId);
+        return entry == null ? 0L : entry.descriptor.versionCode;
+    }
+
+    /** Opens the crash guard of this process and accounts for windows the last one died in. */
+    public PluginCrashGuard crashGuard(int pid) {
+        return new PluginCrashGuard(new File(store.root(), CRASH_GUARD_DIRECTORY), pid,
+                config.maxConsecutiveCrashes, config.crashCooldownMs,
+                new PluginCrashGuard.Clock() {
+                    @Override public long nowMs() {
+                        return System.currentTimeMillis();
+                    }
+                });
     }
 
     /** Fixed entry class from the configuration, or null. */
@@ -275,6 +347,18 @@ public final class PluginRepository {
                             + entry.descriptor.versionCode);
         }
         return plugin;
+    }
+
+    /** Result for a configuration that cannot be processed at all; activates and deletes nothing. */
+    public static SyncResult rejected(List<PluginSpec> specs, String errorCode, String reason) {
+        Map<String, Outcome> outcomes = new LinkedHashMap<String, Outcome>();
+        if (specs != null) {
+            for (PluginSpec spec : specs) {
+                if (spec == null) continue;
+                outcomes.put(spec.pluginId, failed(spec, new PluginException(errorCode, reason)));
+            }
+        }
+        return new SyncResult(outcomes);
     }
 
     /** Records that {@code plugin} is loaded into this process; it is never cleaned up or replaced. */
@@ -417,6 +501,19 @@ public final class PluginRepository {
         long remainingMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()));
         int readTimeout = (int) Math.min(config.readTimeoutMs, remainingMs);
         int connectTimeout = (int) Math.min(config.connectTimeoutMs, remainingMs);
+        try {
+            return transferOnce(spec, part, deadline, cancel, offset, connectTimeout, readTimeout);
+        } catch (RuntimeException | LinkageError downloaderFailure) {
+            // Host-supplied downloaders (for example OkHttp on a malformed URL) may throw
+            // unchecked exceptions; treat them as a failed attempt instead of a crash.
+            throw new IOException("Plugin downloader failed: " + downloaderFailure,
+                    downloaderFailure);
+        }
+    }
+
+    private long transferOnce(PluginSpec spec, File part, long deadline, Cancellation cancel,
+            long offset, int connectTimeout, int readTimeout)
+            throws IOException, PluginException {
         long received = 0L;
         try (PluginDownloader.Response response = config.downloader.open(
                 new PluginDownloader.Request(spec.payloadUrl, offset, connectTimeout, readTimeout))) {
@@ -611,11 +708,27 @@ public final class PluginRepository {
         if (!file.isFile()) return properties;
         try (InputStream input = new FileInputStream(file)) {
             properties.load(input);
-        } catch (IOException error) {
+        } catch (IOException | IllegalArgumentException error) {
             X2cMonitor.report(X2cEvent.builder("x2c.plugin.fallback")
                     .failure(ErrorCodes.INSTALL_IO, error));
+            return new Properties();
         }
         return properties;
+    }
+
+    private static Long parseLongOrNull(String value) {
+        if (value == null) return null;
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
+    }
+
+    private static PluginException internalError(PluginSpec spec, Throwable cause) {
+        return new PluginException(ErrorCodes.INTERNAL_ERROR,
+                "Unexpected failure while syncing " + spec.pluginId + '@' + spec.versionCode
+                        + ": " + cause, cause);
     }
 
     private static List<String> split(String value) {
@@ -669,6 +782,8 @@ public final class PluginRepository {
         final long diskQuotaBytes;
         final long minFreeSpaceBytes;
         final boolean allowCleartext;
+        final int maxConsecutiveCrashes;
+        final long crashCooldownMs;
 
         private Config(Builder builder) {
             publisherKey = builder.publisherKey;
@@ -683,6 +798,8 @@ public final class PluginRepository {
             diskQuotaBytes = builder.diskQuotaBytes;
             minFreeSpaceBytes = builder.minFreeSpaceBytes;
             allowCleartext = builder.allowCleartext;
+            maxConsecutiveCrashes = builder.maxConsecutiveCrashes;
+            crashCooldownMs = builder.crashCooldownMs;
         }
 
         /**
@@ -706,65 +823,69 @@ public final class PluginRepository {
             private long diskQuotaBytes = 256L * 1024 * 1024;
             private long minFreeSpaceBytes = 50L * 1024 * 1024;
             private boolean allowCleartext;
+            private int maxConsecutiveCrashes = 3;
+            private long crashCooldownMs = TimeUnit.HOURS.toMillis(24);
 
             private Builder(PublicKey publisherKey, long hostVersionCode) {
-                this.publisherKey = Objects.requireNonNull(publisherKey, "publisherKey");
-                if (hostVersionCode < 1) {
-                    throw new IllegalArgumentException("hostVersionCode must be positive");
+                this.publisherKey = publisherKey;
+                if (publisherKey == null) {
+                    invalid("publisherKey is null; every plugin will be rejected");
                 }
-                this.hostVersionCode = hostVersionCode;
+                if (hostVersionCode < 1) invalid("hostVersionCode must be positive; using 1");
+                this.hostVersionCode = Math.max(1L, hostVersionCode);
             }
 
             /** Replaces the default HttpURLConnection transport, e.g. with OkHttp. */
             public Builder downloader(PluginDownloader value) {
-                downloader = Objects.requireNonNull(value, "downloader");
+                if (value == null) invalid("downloader is null; keeping the previous one");
+                else downloader = value;
                 return this;
             }
 
             public Builder connectTimeoutMs(int value) {
-                connectTimeoutMs = positive(value, "connectTimeoutMs");
+                connectTimeoutMs = positive(value, connectTimeoutMs, "connectTimeoutMs");
                 return this;
             }
 
             /** Maximum stall between received bytes. */
             public Builder readTimeoutMs(int value) {
-                readTimeoutMs = positive(value, "readTimeoutMs");
+                readTimeoutMs = positive(value, readTimeoutMs, "readTimeoutMs");
                 return this;
             }
 
             /** Deadline for one payload across all attempts, including backoff. */
             public Builder totalTimeoutMs(long value) {
-                totalTimeoutMs = positive(value, "totalTimeoutMs");
+                totalTimeoutMs = positive(value, totalTimeoutMs, "totalTimeoutMs");
                 return this;
             }
 
             public Builder maxAttempts(int value) {
-                maxAttempts = positive(value, "maxAttempts");
+                maxAttempts = positive(value, maxAttempts, "maxAttempts");
                 return this;
             }
 
             /** First retry delay; doubles per attempt. */
             public Builder retryBackoffMs(long value) {
-                if (value < 0) throw new IllegalArgumentException("retryBackoffMs < 0");
-                retryBackoffMs = value;
+                if (value < 0) invalid("retryBackoffMs < 0; keeping " + retryBackoffMs);
+                else retryBackoffMs = value;
                 return this;
             }
 
             public Builder maxPayloadBytes(long value) {
-                maxPayloadBytes = positive(value, "maxPayloadBytes");
+                maxPayloadBytes = positive(value, maxPayloadBytes, "maxPayloadBytes");
                 return this;
             }
 
             /** Upper bound for the whole plugin store, including partial downloads. */
             public Builder diskQuotaBytes(long value) {
-                diskQuotaBytes = positive(value, "diskQuotaBytes");
+                diskQuotaBytes = positive(value, diskQuotaBytes, "diskQuotaBytes");
                 return this;
             }
 
             /** Free space that must remain on the volume after a download. */
             public Builder minFreeSpaceBytes(long value) {
-                if (value < 0) throw new IllegalArgumentException("minFreeSpaceBytes < 0");
-                minFreeSpaceBytes = value;
+                if (value < 0) invalid("minFreeSpaceBytes < 0; keeping " + minFreeSpaceBytes);
+                else minFreeSpaceBytes = value;
                 return this;
             }
 
@@ -774,18 +895,40 @@ public final class PluginRepository {
                 return this;
             }
 
+            /**
+             * Refuses loading a plugin version, or opening one of its pages, for {@code cooldownMs}
+             * after that killed this many consecutive processes; 0 disables it. See
+             * {@link PluginCrashGuard}.
+             */
+            public Builder crashGuard(int maxConsecutiveCrashes, long cooldownMs) {
+                if (maxConsecutiveCrashes < 0) {
+                    invalid("maxConsecutiveCrashes < 0; keeping " + this.maxConsecutiveCrashes);
+                } else {
+                    this.maxConsecutiveCrashes = maxConsecutiveCrashes;
+                }
+                if (maxConsecutiveCrashes != 0) {
+                    crashCooldownMs = positive(cooldownMs, crashCooldownMs, "cooldownMs");
+                }
+                return this;
+            }
+
             public Config build() {
                 return new Config(this);
             }
 
-            private static int positive(int value, String label) {
-                if (value <= 0) throw new IllegalArgumentException(label + " must be positive");
-                return value;
+            private static int positive(int value, int current, String label) {
+                return (int) positive((long) value, (long) current, label);
             }
 
-            private static long positive(long value, String label) {
-                if (value <= 0) throw new IllegalArgumentException(label + " must be positive");
-                return value;
+            private static long positive(long value, long current, String label) {
+                if (value > 0) return value;
+                invalid(label + " must be positive; keeping " + current);
+                return current;
+            }
+
+            /** A bad value, for example from remote tuning, must not stop the host from starting. */
+            private static void invalid(String problem) {
+                X2cSafety.misuse("PluginRepository.Config", problem);
             }
         }
     }

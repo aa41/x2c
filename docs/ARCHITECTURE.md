@@ -249,8 +249,9 @@ LayoutInflater 路径支持。
 LayoutParams；framework 容器矩阵和 `customViewsFile` 中声明的 container contract 均可参与分派，根节点的
 margin、gravity、weight、RelativeLayout/GridLayout 规则及自定义 `app:layout_*` 都会保留。旧生成模块仍只
 实现 `LayoutFactory.create(Context)`，runtime 会自动走兼容路径，不要求历史插件重新打包。未知自定义 parent
-在只有 width/height 时退回通用 LayoutParams；存在父专属属性时明确失败并要求声明 container contract，避免
-静默丢失布局语义。generated `X2C.setContentView()` 会把 Activity 的真实 `android.R.id.content` 作为
+在只有 width/height 时退回通用 LayoutParams；存在父专属属性时退回 `MarginLayoutParams`（保留宽高与
+margin，由 parent 的 `generateLayoutParams` 转换），并上报 `x2c.layout.params` / `LAYOUT_PARAMS_FALLBACK`
+提示声明 container contract，而不是让 RecyclerView item 等常见场景在 inflate 时崩溃。generated `X2C.setContentView()` 会把 Activity 的真实 `android.R.id.content` 作为
 parent，并使用生成出的 LayoutParams 调用两参数 `Activity.setContentView`；因此 Activity 根节点的 margin 与
 gravity 同样按 `FrameLayout.LayoutParams` 生效。system resources 路径继续交给 Android 原生 inflate。
 
@@ -545,7 +546,7 @@ files/x2c-plugins/<pluginId>/<versionCode>-<versionName>/
 - 同插件、跨插件与插件到宿主导航；
 - `startActivityForResult`/result；
 - `onNewIntent`；
-- slot 固定分配和 pluginId/component metadata 校验。
+- slot 稳定分配、池满时回收/共享/降级（见 ACTIVITY_PLUGIN），以及 pluginId/component metadata 校验。
 
 系统创建的永远是 Manifest 中的宿主容器，generated registry 直接构造逻辑插件 Activity，并由 runtime 转发生命周期。
 
@@ -558,10 +559,10 @@ files/x2c-plugins/<pluginId>/<versionCode>-<versionName>/
 - `onCreate/onStartCommand/onTaskRemoved/onDestroy`；
 - configuration/memory callbacks；
 - 虚拟插件 ComponentName；
-- 八个进程级 Service slot；
+- 八个进程级 Service slot（限制同时使用数，空闲回收）；
 - 同 JAR 多层 BaseService 与 attachBaseContext。
 
-只接受 `START_NOT_STICKY`。Sticky/Redeliver、特殊 framework Service、独立 process、permission 身份和任意 foregroundServiceType 不属于当前通用代理协议。
+只支持 `START_NOT_STICKY`：插件返回其他值时容器仍按 `START_NOT_STICKY` 返回并上报 `UNSUPPORTED_COMPONENT_API`。Sticky/Redeliver、特殊 framework Service、独立 process、permission 身份和任意 foregroundServiceType 不属于当前通用代理协议。
 
 ### 7.5 BroadcastReceiver
 
@@ -616,7 +617,7 @@ normal 模式不使用 SignedPluginInstaller、PluginClassLoader、组件 manage
 - 每个插件具有唯一 `generatedPackage/moduleName`；
 - 每个插件使用独立 PluginClassLoader；
 - 每个 Provider virtual authority 全局唯一；
-- Activity/Service 数量不超过对应 slot 上限；
+- `singleTask`/`singleInstance` Activity 与 Service 数量不超过对应 slot 上限；
 - 宿主持有唯一 X2C runtime/API/base/loader。
 
 固定类名 `dev.x2c.generated.plugin.ComponentRegistry` 可以在多个插件共存，因为 class identity 是 `(FQCN, defining ClassLoader)`。
@@ -725,7 +726,7 @@ DEX JAR
   `Interface.super`）：宿主与插件分别脱糖，宿主 minSdk < 24 时必然运行期失败；
 - 重复 class、伪造/打包宿主 runtime；
 - 组件非 public/abstract/无 public 无参构造；
-- 超出容器 slot 上限或 Provider authority 冲突。
+- `singleTask`/`singleInstance`、Service 超出容器 slot 上限，或 Provider authority 冲突。
 
 ### 13.2 安装期失败
 
@@ -787,11 +788,13 @@ JVM 单元测试统一为 JUnit 4（各模块 `test` 及 `lifecycleTest`、`runt
 | `ActivityJarTransformerSelfTest` | 18 | 组件基类转换、final API bridge、方法引用、Activity API 代理表、依赖闭包、direct registry |
 | `DesugaringBoundaryVerifierSelfTest` | 11 | 宿主接口 default/static/lambda/super 调用的脱糖边界 |
 | `NativeLibraryVerifierSelfTest` | 5 | 插件 so：ABI/ELF 架构、16 KB 对齐、`DT_NEEDED` 白名单、目录布局、native 方法必须有 so（合成 ELF，无需 NDK） |
-| `PluginRepositorySelfTest` | 12 | 下发：配置门禁、续传、篡改、超时、降级/签名/ABI、配额、清理、兜底（本地 HTTP 服务端）；so 按进程 ABI 解压、篡改恢复与拒绝 |
+| `PluginCrashGuardTest` | 6 | 连续崩溃熔断：按页面隔离、冷却重试、版本隔离、损坏记录 |
+| `PluginRepositorySelfTest` | 14 | 下发：配置门禁、续传、篡改、超时、降级/签名/ABI、配额、清理、兜底（本地 HTTP 服务端）；so 按进程 ABI 解压、篡改恢复与拒绝 |
 | `ActivityLifecycleRegistryTest` / `X2cImagesTest` | 12 / 7 | 生命周期回调身份与顺序（API 21/28/29/35）、图片请求生命周期（Android doubles） |
-| `PluginSlotAllocatorTest` / `ActivityApiPolicyTest` | 10 / 1 | slot 分配与进程死亡恢复；代理表与 runtime、compileSdk 一致性 |
+| `PluginSlotAllocatorTest` / `PluginServiceSlotsTest` / `ActivityApiPolicyTest` | 12 / 5 / 1 | slot 分配、池满降级与进程死亡恢复；代理表与 runtime、compileSdk 一致性 |
 | `PluginHostConfigTest` / `PluginDescriptorSelfTest` | 3 / 1 | 主题表契约；descriptor canonical bytes 与签名 |
-| `PluginRoutesTest` | 5 | 路由解析与匹配 |
+| `PublicApiSafetyTest` | 4 | 用空参数逐个调用全部公开入口（init 前后各一遍），任何非受检异常都算失败；新增公开方法自动纳入 |
+| `PluginRoutesTest` | 6 | 路由解析与匹配 |
 
 构建与设备验证：
 
@@ -869,4 +872,4 @@ JVM 单元测试统一为 JUnit 4（各模块 `test` 及 `lifecycleTest`、`runt
 
 `x2cEnable=false` 或未配置 X2C 时，普通 AAR 保留资源，生成任务只清理旧源码并写 `SYSTEM_RESOURCES` 报告。业务通过宿主 runtime 的 `SystemX2cResourceProvider` 按资源名称查询 Android ID；Activity 的字符串布局 API 交给原生 `LayoutInflater` / `Activity.setContentView`。此路径不需要生成 R2、X2cModule、X2cLayouts、ProviderImpl 或 bootstrap。
 
-有生成模块时仍通过 anchor 对应 ClassLoader 查找 bootstrap；只有宿主 ClassLoader 内缺失 bootstrap 才允许系统 fallback，独立插件缺失 bootstrap 会报错。系统资源句柄持有请求 Context，应遵循该 Context 的生命周期，避免跨 Activity 静态缓存。
+有生成模块时仍通过 anchor 对应 ClassLoader 查找 bootstrap；只有宿主 ClassLoader 内缺失 bootstrap 才允许系统 fallback，独立插件缺失 bootstrap 会加载失败；页面代码中的查找则上报 `API_MISUSE` 并返回不可用句柄。系统资源句柄持有请求 Context，应遵循该 Context 的生命周期，避免跨 Activity 静态缓存。

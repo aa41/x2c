@@ -61,7 +61,7 @@ public final class PluginDescriptor {
 
     /** Parses the strict seven-line descriptor format used by the server and demo assets. */
     public static PluginDescriptor parse(InputStream input) throws IOException {
-        Objects.requireNonNull(input, "input");
+        if (input == null) throw new IOException("Plugin descriptor is missing");
         BufferedReader reader = new BufferedReader(
                 new InputStreamReader(input, StandardCharsets.UTF_8));
         String format = reader.readLine();

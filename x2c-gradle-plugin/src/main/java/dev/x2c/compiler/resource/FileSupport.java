@@ -102,7 +102,7 @@ final class FileSupport {
             }
             return result.toString();
         } catch (NoSuchAlgorithmException impossible) {
-            throw new AssertionError(impossible);
+            throw new IllegalStateException("SHA-256 is unavailable", impossible);
         }
     }
 

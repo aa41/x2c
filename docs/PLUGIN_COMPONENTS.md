@@ -84,8 +84,12 @@ parent-first，并且打包器拒绝 payload 内同名 class，防止类型身�
 宿主验签并创建隔离 ClassLoader 后，在主线程调用：
 
 ```java
-PluginComponentRegistry registry =
-        PluginComponentManager.loadAndInstall(appContext, pluginClassLoader);
+try {
+    PluginComponentRegistry registry =
+            PluginComponentManager.loadAndInstall(appContext, pluginClassLoader);
+} catch (PluginException error) {
+    // 能否安装取决于下发的插件，编译器会强制处理；宿主走降级入口
+}
 ```
 
 `PluginComponentManager` 会原子安装 Activity、Service、Receiver、Provider registry。Provider 在安装阶段立即执行一次 `attachInfo/onCreate`；任一 metadata、ClassLoader、authority 或构造结果不匹配都会回滚已完成的安装步骤。同一 `pluginId` 在一个进程内只能安装一次，重复安装会在修改 registry 前失败。
@@ -93,7 +97,7 @@ PluginComponentRegistry registry =
 每个插件必须使用唯一 `pluginId`。Provider authority 还必须在当前进程所有已安装插件间全局唯一。
 
 当前明确不支持热卸载/同进程替换。runtime 无法证明所有 framework token、Service transition、
-Receiver `PendingResult` 和 Provider 调用已经结束，因此 `PluginComponentManager.uninstall()` 会 fail closed。
+Receiver `PendingResult` 和 Provider 调用已经结束，因此 `PluginComponentManager.uninstall()` 不执行任何操作，只上报 `API_MISUSE`。
 升级插件必须创建新的应用进程，不能逐项移除 registry 后复用旧 ClassLoader。
 
 ## 支持矩阵
@@ -111,15 +115,19 @@ Activity 的继承链、生命周期、Window/content、同插件/跨插件跳�
 - `onCreate/onStartCommand/onTaskRemoved/onDestroy` 与 configuration/memory callbacks；
 - ServiceConnection 收到虚拟插件 ComponentName，而不是容器类名；
 - 同 JAR 多层自定义 BaseService 和 `attachBaseContext`，并检查必须调用 `super`；
-- 八个进程级 Service slot，固定 target 不会在运行中被另一个插件复用。
+- 八个进程级 Service slot：限制的是**同时使用**的 Service 数。正在运行、有未投递的 start 或仍被绑定的 slot 不会被复用，其余按最久未使用回收；全部占用时 `startService` 返回 `null`、`bindService` 返回 `false`，并上报 `CONTAINER_POOL_EXHAUSTED`；
+- 同一个 `ServiceConnection` 可以重复绑定或绑定多个 Service，一次 `unbindService` 全部释放；`bindService` 返回 `false` 后再 `unbindService` 与原生一样合法；
 - 停止一个从未启动或绑定的插件 Service 直接返回 `false`，不会为了 stop 操作占用 slot；
 
 安全限制：
 
-- 只接受 `START_NOT_STICKY`。`START_STICKY`/`START_REDELIVER_INTENT` 需要进程死亡后的插件重装、route 持久化和 startId 恢复，当前会明确失败；
-- 进程死亡后系统为投递未完成的 start 而重启容器 Service 时，因 route 只存在于进程内，容器记录 `X2cPluginService` 警告并 `stopSelf`，`onBind` 返回 `null`，不会在后台崩溃；
+- 只支持 `START_NOT_STICKY`。`START_STICKY`/`START_REDELIVER_INTENT` 需要进程死亡后的插件重装、route 持久化和 startId 恢复；插件返回这些值时容器强制按 `START_NOT_STICKY` 返回并上报 `UNSUPPORTED_COMPONENT_API`，不会崩溃；
+- 进程死亡后系统为投递未完成的 start 而重启容器 Service 时，因 route 只存在于进程内，容器上报 `COMPONENT_UNAVAILABLE` 并 `stopSelf`（前台启动会先用占位通知满足系统的 `startForeground` 要求），`onBind` 返回 `null`，不会在后台崩溃；
+- 进程死亡后仍在队列中的路由广播、或升级后已删除的 Receiver，会被丢弃并上报 `COMPONENT_UNAVAILABLE`；插件 `onReceive` 自身抛出的异常照常传播；
+- 插件尚未加载、Provider 已被升级删除或 URI 格式错误时，容器 Provider 返回空结果（`query/getType/insert/call` 等返回 `null`，`delete/update/bulkInsert` 返回 `0`，`open*` 抛 `FileNotFoundException`）并上报 `COMPONENT_UNAVAILABLE`；authority 已换到其他插件的旧 URI 同样返回空结果，不会访问到新插件的 Provider；
+- 路由的有序广播支持自定义 `Handler`，语义与 `Context.sendOrderedBroadcast` 相同（只决定 resultReceiver 的执行线程）；
 - 插件 Intent extras 在投递给 `onStartCommand/onBind/onUnbind/onRebind` 前绑定插件 ClassLoader；
-- Android 14+ 使用 foreground Service 前，宿主必须为实际 slot 声明所需 `foregroundServiceType` 和权限；runtime 不会预声明所有敏感类型；
+- Android 14+ 使用 foreground Service 前，宿主必须为实际 slot 声明所需 `foregroundServiceType` 和权限；runtime 不会预声明所有敏感类型。未声明时 `startForegroundService` 返回 `null` 并上报 `UNSUPPORTED_COMPONENT_API`；前台时长到限（`onTimeout`）后容器会停止该 Service，避免被系统判为崩溃；
 - `JobService`、`IntentService`、`AccessibilityService`、`VpnService`、`NotificationListenerService`、`FirebaseMessagingService` 等 framework/SDK 驱动的特殊 Service 不属于普通代理协议；继承闭包无法安全转换时构建失败；
 - `process`、`isolatedProcess`、permission 和系统 binding 身份只能来自宿主容器，不能由动态 JAR 新增。
 
@@ -154,9 +162,10 @@ content://<applicationId>.x2c.plugin.provider/<pluginId>/<virtualAuthority>/...
 - configuration/low-memory/trim-memory 回调；
 - Provider Context 的插件 ClassLoader，以及返回 URI 恢复为业务 authority。
 
-API 26/29/30 引入的 resolver/provider overload 和 API 24/29 引入的 Service overload 保留原生 Android
-API 等级要求；runtime 对 `startForegroundService` 使用兼容回退，其余新 API 会先检查 `SDK_INT` 并以明确的
-`UnsupportedOperationException` fail closed。业务仍应像调用原生 API 一样在调用点执行版本门禁。
+API 24/26/29/30 引入的 resolver、provider 和 Service overload 在旧系统上改用等价的旧 API（例如 `query(Bundle)` 转换为
+SQL 参数、`stopForeground(flags)` 转换为布尔参数）；没有等价物时上报 `API_MISUSE` 并返回空结果，不会抛异常。无法转换条件的
+`delete(Bundle)`/`update(Bundle)` 返回 `0`，不会退化成操作全部行。`loadThumbnail` 抛出其声明的 `IOException`。
+业务仍应像调用原生 API 一样在调用点执行版本门禁。
 
 安全限制：
 

@@ -111,8 +111,8 @@ public final class CheckoutProvider extends ContentProvider { ... }
 - `configChanges`：声明的配置变化回调 `onConfigurationChanged`，页面不重建；未声明的变化仍然重建，
   与原生语义一致。可选值与 `android:configChanges` 对应（API 26 起的标志）。不声明时与原生默认行为相同：
   任何配置变化都会重建页面，状态需写进 `onSaveInstanceState`。
-- 容量：每种 `windowProfile + launchMode` 组合全进程 8 个不同 Activity；声明了 `configChanges` 的
-  Activity 使用另一组同样规模的容器，单独计数。Service 全进程 8 个。
+- 容量：`standard`/`singleTop` 页面数量不限；`singleTask`/`singleInstance` 每种 `windowProfile` 下单插件最多
+  8 个，声明了 `configChanges` 的 Activity 单独计数。Service 全进程同时使用最多 8 个。
 
 ### 2.3 资源与布局
 
@@ -135,7 +135,7 @@ Drawable icon = res.getDrawable(this, "host_only_icon"); // 插件未声明时�
   Material 或宿主 style 会构建失败。
 - **系统主题属性**：属性值可写 `?android:attr/xxx`（如 `?android:attr/textColorPrimary`、
   `?android:attr/selectableItemBackground`、`?android:attr/listPreferredItemHeight`），运行时按页面主题
-  （宿主 `themeKey` 对应的 style）解析；主题未定义该属性时明确抛错。自定义 `?attr/xxx` 仍不支持。
+  （宿主 `themeKey` 对应的 style）解析；主题未定义该属性时使用系统浅色主题的值并上报 `THEME_ATTRIBUTE_MISSING`。自定义 `?attr/xxx` 仍不支持。
 - **水波纹**：`<ripple>` drawable 支持 `android:color`（颜色、`@color/` 或 `?android:attr/`）、
   `android:radius`、内容 `<item>` 和一个 `@android:id/mask` item。
 - `R2.id` 只能当 View ID 用，不能传给系统 `Resources.getXxx()`。
@@ -471,7 +471,7 @@ x2c-plugin-v2
 | 构建：AndroidX / AppCompat / Material | 插件第一阶段不支持 | 使用 framework 组件 |
 | 构建：base class must be packaged / `@X2cPluginBase` | 父类链无法闭合 | 给共享 BaseActivity 加 `@X2cPluginBase`，或继承 `BasePluginActivity` |
 | 构建：`depends on Java 8 interface desugaring of host-owned interfaces` | 依赖了宿主接口的 default/static 方法或为其写了 lambda | 按报错在插件类中显式实现对应方法；lambda 改为显式类 |
-| 运行：`UnsupportedOperationException ... requireFrameworkActivity` | 工具类把插件 Activity 当真实 Activity 调用了表外 API | 传 `getContainerActivity()` |
+| 运行：上报 `x2c.activity.unsupported_api` | 工具类把插件 Activity 当真实 Activity 调用了表外 API，已改在宿主容器上执行 | 确认语义正确，或显式传 `getContainerActivity()` |
 | `NOT_CONFIGURED` | 配置未返回、配置未包含该插件，或宿主升级后兜底失效 | 等 `applyConfig` 返回 `READY` 再打开入口 |
 | `PENDING_RESTART` | 进程内已加载旧版本 | 正常现象，下次冷启动生效 |
 | `SIGNATURE_INVALID` | 签名与宿主公钥不匹配或描述文件被改 | 检查发布私钥/宿主公钥是否成对 |
@@ -509,7 +509,7 @@ x2c-plugin-v2
 | 插件 Activity 的 `getComponentName()` 是插件类名，不在宿主 Manifest 中 | 依赖 `PackageManager.getActivityInfo()`、Activity meta-data 或 `instanceof AppCompatActivity/FragmentActivity` 的代码在插件页面上不成立 | 这正是**插件页面禁止直接调用三方 SDK**的原因（见 2.4）；能力由宿主封装接口提供 |
 | **设计如此**：插件不作为冷启动入口。通知、桌面小组件、Deep Link、`PendingIntent` 直接指向插件页面时，进程被杀后冷启动，服务端配置未返回、插件未加载 | 容器直接关闭（上报 `x2c.plugin.container.restore`） | 这些入口一律指向宿主页面，由宿主在插件可用后再跳转 |
 | 进程被杀后从最近任务恢复插件页面 | 同上，页面关闭并回到宿主，插件页面的保存状态不会恢复 | 关键流程（支付、表单）不要只依赖系统恢复；必要时由业务自行持久化草稿 |
-| 容量：每种 `windowProfile + launchMode` 全进程 8 个不同 Activity，Service 全进程 8 个 | 超出时构建期失败（单插件）或运行期启动失败（多插件合计） | 规划插件页面数量，跨插件合计也要统计 |
+| 容量：全进程同时存活的 `singleTask`/`singleInstance` 页面每种 `windowProfile` 各 8 个，同时使用的 Service 8 个 | 页面超出时以 `standard` 语义打开；Service 超出时 `startService` 返回 `null`、`bindService` 返回 `false`；均上报 `CONTAINER_POOL_EXHAUSTED` | 单实例页面和常驻 Service 跨插件合计规划，并监控该错误码 |
 | Service 不支持 sticky、进程死亡后不自动重启；Receiver 只支持显式、非导出路由；Provider 仅同进程 | 依赖 `START_STICKY`、开机广播、跨应用 Provider 的功能无法放进插件 | 这些能力放在宿主，通过宿主接口供插件调用 |
 
 ### 6.2 资源与 UI

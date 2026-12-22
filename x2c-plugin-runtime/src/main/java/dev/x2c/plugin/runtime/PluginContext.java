@@ -1,5 +1,6 @@
 package dev.x2c.plugin.runtime;
 
+import android.annotation.TargetApi;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -9,6 +10,7 @@ import android.content.ServiceConnection;
 import android.os.Bundle;
 import android.os.Build;
 import android.os.Handler;
+import java.util.concurrent.Executor;
 
 /** Context facade that routes explicit component Intents within one installed plugin. */
 final class PluginContext extends ContextWrapper {
@@ -37,6 +39,15 @@ final class PluginContext extends ContextWrapper {
         String target = PluginActivityManager.targetForPlugin(pluginId, intent);
         if (target == null) super.startActivity(intent, options);
         else PluginActivityManager.startActivity(this, pluginId, target, intent, options);
+    }
+
+    @Override public void startActivities(Intent[] intents) {
+        startActivities(intents, null);
+    }
+
+    @Override public void startActivities(Intent[] intents, Bundle options) {
+        Intent[] routed = PluginActivityManager.routeActivities(this, pluginId, intents);
+        if (routed != null) super.startActivities(routed, options);
     }
 
     @Override public ComponentName startService(Intent intent) {
@@ -72,6 +83,16 @@ final class PluginContext extends ContextWrapper {
                         this, pluginId, target, intent, connection, flags);
     }
 
+    @TargetApi(29)
+    @Override public boolean bindService(
+            Intent intent, int flags, Executor executor, ServiceConnection connection) {
+        String target = PluginServiceManager.targetForPlugin(pluginId, intent);
+        return target == null
+                ? super.bindService(intent, flags, executor, connection)
+                : PluginServiceManager.bindService(
+                        this, pluginId, target, intent, connection, flags, executor);
+    }
+
     @Override public void unbindService(ServiceConnection connection) {
         if (!PluginServiceManager.unbindIfPlugin(this, connection)) {
             super.unbindService(connection);
@@ -104,12 +125,8 @@ final class PluginContext extends ContextWrapper {
                     initialCode, initialData, initialExtras);
             return;
         }
-        if (scheduler != null) {
-            throw new IllegalArgumentException(
-                    "A custom Handler is not supported for routed plugin ordered broadcasts");
-        }
         PluginReceiverManager.sendOrderedBroadcast(
                 this, pluginId, target, intent, receiverPermission,
-                resultReceiver, initialCode, initialData, initialExtras);
+                resultReceiver, scheduler, initialCode, initialData, initialExtras);
     }
 }

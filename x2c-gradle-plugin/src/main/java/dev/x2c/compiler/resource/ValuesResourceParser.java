@@ -213,7 +213,7 @@ final class ValuesResourceParser {
                     case "BOOLEAN": resolveBoolean(null, value.value, model, "array item"); break;
                     case "INTEGER": resolveInteger(null, value.value, model, "array item"); break;
                     case "FRACTION": resolveFraction(null, value.value, model); break;
-                    default: throw new AssertionError(value.kind);
+                    default: throw new IllegalStateException("Unhandled X2C compiler case: " + value.kind);
                 }
             }
         }

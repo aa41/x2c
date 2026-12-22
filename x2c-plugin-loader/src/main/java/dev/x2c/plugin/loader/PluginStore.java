@@ -77,7 +77,9 @@ public final class PluginStore {
     /** Publisher signature, host runtime ABI and monotonic version checks; no payload I/O. */
     public void verifyMetadata(PluginDescriptor descriptor, byte[] signature, PublicKey publisherKey)
             throws PluginException {
-        Objects.requireNonNull(descriptor, "descriptor");
+        if (descriptor == null) {
+            throw new PluginException(ErrorCodes.CONFIG_INVALID, "Plugin descriptor is missing");
+        }
         try {
             PluginSignatureVerifier.verify(descriptor, signature, publisherKey);
         } catch (GeneralSecurityException error) {
@@ -95,17 +97,21 @@ public final class PluginStore {
     }
 
     /** Highest accepted versionCode for {@code pluginId}, or -1. */
-    public long acceptedVersion(String pluginId) {
+    public long acceptedVersion(String pluginId) throws PluginException {
         synchronized (LOCK) {
-            String value = readVersions().getProperty(versionKey(pluginId));
-            return value == null ? -1L : Long.parseLong(value);
+            return parseVersion(readVersions(), pluginId);
         }
     }
 
     /** Seeds a record migrated from an older store; never lowers an existing record. */
     void seedAcceptedVersion(String pluginId, long versionCode, String sha256) throws IOException {
         synchronized (LOCK) {
-            Properties versions = readVersions();
+            Properties versions;
+            try {
+                versions = readVersions();
+            } catch (PluginException unreadable) {
+                throw new IOException(unreadable.getMessage(), unreadable);
+            }
             if (versions.getProperty(versionKey(pluginId)) != null) return;
             versions.setProperty(versionKey(pluginId), String.valueOf(versionCode));
             versions.setProperty(digestKey(pluginId), sha256);
@@ -121,24 +127,20 @@ public final class PluginStore {
     public PluginPackage install(
             PluginDescriptor descriptor, byte[] signature, PublicKey publisherKey,
             InputStream payload) throws PluginException {
-        Objects.requireNonNull(payload, "payload");
+        if (payload == null) {
+            throw new PluginException(ErrorCodes.INSTALL_IO, "Plugin payload stream is missing");
+        }
         verifyMetadata(descriptor, signature, publisherKey);
         synchronized (LOCK) {
             Properties versions = readVersions();
             checkVersion(versions, descriptor);
             File directory = versionDirectory(descriptor);
-            File installed;
+            File installed = null;
             File nativeLibraries;
+            boolean recorded = false;
             try {
                 installed = writePayload(directory, descriptor, payload);
-                try {
-                    nativeLibraries = syncNativeLibraries(descriptor, installed);
-                } catch (PluginException | IOException error) {
-                    // Never keep a payload this process cannot run completely.
-                    installed.delete();
-                    deleteRecursively(new File(directory, PluginNativeLibraries.DIRECTORY));
-                    throw error;
-                }
+                nativeLibraries = syncNativeLibraries(descriptor, installed);
                 writeSmallFile(new File(directory, DESCRIPTOR_FILE), descriptor.signedBytes());
                 writeSmallFile(new File(directory, SIGNATURE_FILE), signature);
                 // checkVersion guarantees versionCode >= the accepted record.
@@ -146,10 +148,18 @@ public final class PluginStore {
                         String.valueOf(descriptor.versionCode));
                 versions.setProperty(digestKey(descriptor.pluginId), descriptor.sha256);
                 writeVersions(versions);
+                recorded = true;
             } catch (IOException error) {
                 throw new PluginException(ErrorCodes.INSTALL_IO,
                         "Cannot install plugin " + descriptor.pluginId + '@'
                                 + descriptor.versionCode + ": " + error.getMessage(), error);
+            } finally {
+                if (installed != null && !recorded) {
+                    // Never keep a payload this process cannot run completely, nor one whose
+                    // version was not recorded: a later sync would reuse it without advancing
+                    // the downgrade record, re-admitting older signed versions.
+                    deleteRecursively(directory);
+                }
             }
             return new PluginPackage(descriptor, installed, nativeLibraries);
         }
@@ -349,19 +359,29 @@ public final class PluginStore {
         }
     }
 
-    private static long parseVersion(Properties versions, String pluginId) {
+    private static long parseVersion(Properties versions, String pluginId)
+            throws PluginException {
         String value = versions.getProperty(versionKey(pluginId));
-        return value == null ? -1L : Long.parseLong(value);
+        if (value == null) return -1L;
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException error) {
+            // Fail closed: a corrupt record must never read as "no version accepted yet".
+            throw new PluginException(ErrorCodes.INSTALL_IO,
+                    "Corrupt plugin version record for " + pluginId + ": " + value, error);
+        }
     }
 
-    private Properties readVersions() {
+    private Properties readVersions() throws PluginException {
         Properties versions = new Properties();
         File file = new File(root, VERSIONS_FILE);
         if (!file.isFile()) return versions;
         try (InputStream input = new FileInputStream(file)) {
             versions.load(input);
-        } catch (IOException error) {
-            throw new IllegalStateException("Cannot read plugin version record: " + file, error);
+        } catch (IOException | IllegalArgumentException error) {
+            // IllegalArgumentException: a malformed unicode escape in a damaged file.
+            throw new PluginException(ErrorCodes.INSTALL_IO,
+                    "Cannot read plugin version record: " + file, error);
         }
         return versions;
     }
@@ -376,11 +396,11 @@ public final class PluginStore {
             output.getFD().sync();
         }
         File target = new File(root, VERSIONS_FILE);
+        // rename(2) replaces the target atomically. Never delete it first: losing the record
+        // would reset every accepted version and re-admit downgrades.
         if (!temporary.renameTo(target)) {
-            target.delete();
-            if (!temporary.renameTo(target)) {
-                throw new IOException("Cannot persist plugin version record: " + target);
-            }
+            temporary.delete();
+            throw new IOException("Cannot persist plugin version record: " + target);
         }
     }
 

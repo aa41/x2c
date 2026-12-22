@@ -13,7 +13,8 @@
 - **进程内不替换。** 已加载的插件不会被热替换；配置给出更新版本时只下载并暂存，状态为
   `PENDING_RESTART`，下次冷启动生效。
 - **回滚、停用是服务端动作。** 回滚时把已知可用的内容用**更高的 versionCode** 重新签名下发；停用时从配置
-  中移除。客户端拒绝降级和“相同 versionCode、不同内容”，不做本地崩溃回滚。
+  中移除。客户端拒绝降级和“相同 versionCode、不同内容”，不做本地崩溃回滚；连续崩溃的版本或页面只会在本地
+  熔断（见“崩溃熔断”），不会切换到其他版本。
 - **完整性不依赖传输层。** 下载器可以替换，但签名、ABI、版本单调性、SHA-256、大小和配额检查都在 SDK
   内部完成。
 
@@ -30,11 +31,16 @@ X2cPluginManager.initialize(this, PluginRepository.Config
 // 业务自己的配置请求返回后（任意线程）
 List<PluginSpec> specs = new ArrayList<>();
 for (ServerPlugin item : response.plugins) {
-    specs.add(PluginSpec.builder(item.descriptorBytes, item.signatureBytes, item.payloadUrl)
-            .expect(item.pluginId, item.versionCode)   // 与描述文件交叉校验
-            .payloadSize(item.size)                     // 可选，用于提前做配额判断
-            .entryClassName(item.entryClass)            // 可选，签名目录中的固定入口类
-            .build());
+    try {
+        specs.add(PluginSpec.builder(item.descriptorBytes, item.signatureBytes, item.payloadUrl)
+                .expect(item.pluginId, item.versionCode)   // 与描述文件交叉校验
+                .payloadSize(item.size)                     // 可选，用于提前做配额判断
+                .entryClassName(item.entryClass)            // 可选，签名目录中的固定入口类
+                .build());
+    } catch (PluginException invalid) {
+        // 逐条捕获：一条坏配置不应影响其他插件
+        report(item.pluginId, invalid.errorCode, invalid);
+    }
 }
 X2cPluginManager.get().applyConfig(specs, result -> {
     // 主线程回调：result.outcomes 中每个插件为 READY / PENDING_RESTART / FAILED
@@ -49,9 +55,13 @@ X2cRouter.open(context, "x2c://" + pluginId + "/home", X2cRouter.Options.builder
         .waitForReadyMs(3000).callback(callback).build());
 ```
 
-`load()` 会重新校验已安装载荷的签名与摘要（带 so 时同时校验并在必要时恢复已解压的 so）、创建独立
+`loadAsync()`（路由也使用它）在后台线程校验载荷、在主线程安装，避免大载荷的摘要计算卡住主线程；`load()` 是同步版本。
+两者都会重新校验已安装载荷的签名与摘要（带 so 时同时校验并在必要时恢复已解压的 so）、创建独立
 `PluginClassLoader`、安装组件注册表，并在配置了入口类时注册该模块的 X2C 资源；同一插件重复调用直接返回已加载实例。配置返回前、或配置未包含该插件时，
-`load()` 抛出 `NOT_CONFIGURED`。
+加载以 `NOT_CONFIGURED` 失败。
+
+`applyConfig(null, …)` 表示宿主没有拿到可用的配置：只上报 `CONFIG_INVALID`，不改变任何状态；空列表才表示停用
+全部插件。`initialize()` 重复调用返回已有实例并上报，新的 Config 被忽略。
 
 系统从最近任务或进程死亡后恢复插件页面时，如果插件尚未加载，容器会直接关闭并上报
 `x2c.plugin.container.restore`，用户回到宿主界面；宿主在加载完成后再重新路由。
@@ -68,7 +78,23 @@ X2cRouter.open(context, "x2c://" + pluginId + "/home", X2cRouter.Options.builder
 | `maxPayloadBytes` | 64 MB | 单个载荷上限 |
 | `diskQuotaBytes` | 256 MB | 整个插件存储（含未完成下载）上限 |
 | `minFreeSpaceBytes` | 50 MB | 下载后磁盘至少保留的空间 |
+| `crashGuard` | 3 次 / 24 h | 连续崩溃熔断的次数与冷却时间，默认开启，次数为 0 时关闭 |
 | `allowCleartext` | false | 是否允许 `http://`，仅用于本地测试 |
+
+## 崩溃熔断
+
+SDK 能兜住自身异常，但兜不住插件业务代码在页面 `onCreate` 里抛出的异常、so 崩溃和 ANR。为避免一个坏版本让用户
+反复闪退，`PluginCrashGuard` 在两个窗口内各写一个标记文件：插件加载期间，以及每个页面从创建到首帧获得焦点期间。
+下次启动发现残留标记，说明上个进程死在该窗口内：
+
+- 同一版本的同一范围（“加载”或某个页面）连续 3 次（可配）后熔断 24 小时：加载或打开以 `PLUGIN_CRASH_BLOCKED`
+  失败，路由走 `onFailed`，宿主可展示 H5 兜底。冷却后放行一次，再崩则重新熔断；
+- 按页面计数：某个详情页必崩时，同插件的其他页面不受影响；成功打开一次即清零；
+- 新 versionCode 不受旧版本记录影响，服务端修复后立即生效；
+- 每次残留标记都会上报 `x2c.plugin.crash_guard`，可用于发现 so 崩溃。监听器注册之前的失败事件会
+  缓存（最多 32 条）并补发给第一个监听器。
+
+窗口之外的崩溃（如点击事件、异步回调）不计入，仍由宿主崩溃平台归因后在服务端停用。
 
 ## 存储与清理
 
@@ -112,8 +138,19 @@ X2cMonitor.report(X2cEvent.builder("biz.checkout.open").success()
 | `x2c.plugin.cleanup` | 清理释放的字节数 |
 | `x2c.plugin.fallback` | 超时兜底激活的插件数，或宿主版本变化导致兜底失效 |
 | `x2c.plugin.load` | 加载成功/失败与耗时 |
-| `x2c.plugin.container.restore` | 系统恢复插件页面时插件不可用，容器已关闭 |
-| `x2c.activity.unsupported_api` | 工具类通过 `Activity` 类型调用了代理表之外的 API |
+| `x2c.plugin.crash_guard` | 上个进程死在插件加载或页面打开期间（`PLUGIN_CRASHED`），或已达到熔断次数（`PLUGIN_CRASH_BLOCKED`） |
+| `x2c.api.misuse` | SDK 接口使用错误（`api` 属性为入口名），调用已被忽略或降级；相同问题每进程上报一次 |
+| `x2c.resource.missing` | 按名称取的资源、布局或控件不存在；上报后抛出异常 |
+| `x2c.plugin.activity` | 直接调用 `PluginActivityManager` 时插件未安装或页面不存在，未打开页面 |
+| `x2c.plugin.theme` | 宿主登记的 themeKey 对应样式不可用，未注册 |
+| `x2c.plugin.container.slots` | 单实例容器用尽，页面以 `standard` 打开；或 slot 记录读写失败 |
+| `x2c.theme.attribute` | 布局引用的 `?android:attr/` 在当前主题中缺失，已用系统默认值（每个属性每进程一次） |
+| `x2c.plugin.container.restore` | 系统恢复插件页面时插件不可用或页面已熔断，容器已关闭 |
+| `x2c.plugin.container.redirect` | 复用的单实例容器收到另一插件页面的 Intent，但目标已不可用，该 Intent 被丢弃 |
+| `x2c.plugin.activity.theme` | 插件 `setTheme()` 传入未登记或改变 Window profile 的样式，调用被忽略 |
+| `x2c.plugin.service` / `x2c.plugin.receiver` / `x2c.plugin.provider` | 系统投递的 Service 启动/绑定、广播、Provider 调用找不到可用插件组件（未加载或升级后删除），已降级为停止/丢弃/空结果；或 Service 容器用尽、前台类型未声明、返回了不支持的 sticky 值 |
+| `x2c.layout.params` | 生成布局的根节点带父容器专属属性，却被 inflate 到未声明 contract 的 parent（如 RecyclerView），只保留了宽高和 margin |
+| `x2c.activity.unsupported_api` | 工具类通过 `Activity` 类型调用了代理表之外的 API，已改在宿主容器上执行 |
 | `x2c.image.load` | 插件图片加载失败 |
 | `x2c.router.open` | 路由打开结果（target、path、耗时、失败错误码） |
 
@@ -122,9 +159,34 @@ X2cMonitor.report(X2cEvent.builder("biz.checkout.open").success()
 `DOWNLOAD_HTTP`、`DOWNLOAD_IO`、`DOWNLOAD_TIMEOUT`、`DOWNLOAD_CANCELLED`、`DIGEST_MISMATCH`、
 `PAYLOAD_TOO_LARGE`、`DISK_QUOTA`、`DISK_SPACE`、`INSTALL_IO`、`INSTALLED_PAYLOAD_INVALID`、
 `NATIVE_ABI_UNSUPPORTED`、`NATIVE_LIBRARY_INVALID`、`LOAD_FAILED`、
-`CONTAINER_RESTORE_FAILED`、`UNSUPPORTED_ACTIVITY_API`、`IMAGE_LOAD_FAILED`、`ROUTE_INVALID`、
-`ROUTE_NOT_FOUND`、`ROUTE_INTERCEPTED`、`ROUTE_WAIT_TIMEOUT`、`ROUTE_LAUNCH_FAILED`。服务端可以按
-`pluginId + versionCode + errorCode` 聚合，作为回滚和停用的依据。
+`CONTAINER_RESTORE_FAILED`、`CONTAINER_REDIRECT_FAILED`、`THEME_REJECTED`、`COMPONENT_UNAVAILABLE`、
+`UNSUPPORTED_COMPONENT_API`、`CONTAINER_POOL_EXHAUSTED`、`PLUGIN_CRASHED`、`PLUGIN_CRASH_BLOCKED`、
+`THEME_ATTRIBUTE_MISSING`、`API_MISUSE`、`RESOURCE_MISSING`、`UNSUPPORTED_ACTIVITY_API`、`IMAGE_LOAD_FAILED`、`LAYOUT_PARAMS_FALLBACK`、
+`ROUTE_INVALID`、`ROUTE_NOT_FOUND`、`ROUTE_INTERCEPTED`、`ROUTE_WAIT_TIMEOUT`、`ROUTE_LAUNCH_FAILED`、
+`INTERNAL_ERROR`。服务端可以按 `pluginId + versionCode + errorCode` 聚合，作为回滚和停用的依据。
+
+异常处理约定：
+
+- **接入错误**（未 init 就使用、空参数、线程错误、重复或冲突的注册、非法配置值）在任何构建里都不抛出。这类代码可能藏在只有
+  部分用户会走到的分支里（例如同意隐私协议后才 init），因此统一上报 `x2c.api.misuse` / `API_MISUSE`、打印 error 日志，并返回
+  安全结果：
+  - 未调用 `X2C.init`：有 Context 可用时自动绑定当前 Application（没有插件主题），宿主之后的 `init` 会取代它；生命周期回调延迟到
+    绑定后注册；
+  - 未调用 `X2cPluginManager.initialize`：`get()` 返回一个拒绝所有插件的替身，加载结果为 `NOT_CONFIGURED`；
+  - `load()` 在非主线程调用：抛出其声明的 `PluginException`；`awaitLoadable()` 自动切到主线程；
+  - 配置值非法时保留默认值；公钥为空时拒绝所有载荷，不会放行；
+- **名称不存在**（`getString("xxx")`、布局、图片元数据、`requireView` 等）是页面代码的 bug：所有构建都先上报 `x2c.resource.missing` /
+  `RESOURCE_MISSING`，再抛出带名称的异常，与 Android 原生一致。SDK 不编造空值或替身控件，避免掩盖问题、让业务带着错误数据
+  继续执行。可选资源用 `hasResource`/`findIdentifier` 判断；`X2cImages.load` 找不到图片时走 `onFailure`；
+- **取决于下发内容、宿主主题、系统版本或磁盘的失败**一律不抛出：`PluginActivityManager`、`PluginServiceManager`、
+  `PluginReceiverManager` 的公开入口找不到插件组件时上报并返回空结果，需要结果的调用方使用 `X2cRouter`；
+- **安全校验**（签名、摘要、降级、版本复用、ABI）始终 fail closed，以 `PluginException` 和失败结果返回，不会崩溃；
+- **系统驱动的入口**（进程恢复、排队广播、跨进程 Provider 调用、Service 重启）和**外部数据**（磁盘记录、服务端
+  配置、下载响应、宿主注入的下载器/图片加载器）不会把 SDK 异常抛进宿主，而是降级并上报上表中的稳定错误码；
+  无法归类的意外异常上报 `INTERNAL_ERROR` 并带上原始 cause；
+- **插件业务代码自身抛出的异常**（`onCreate`、`onReceive`、Provider 方法等）与原生组件一致地向上传播，SDK 不吞掉；
+- `X2cMonitor` 监听器或属性提供者抛出的任何异常（包括 `LinkageError`）都会被隔离，只有 VM 资源耗尽类错误会继续抛出；
+  监听器内部同步再次 `report()` 的事件会被丢弃以避免递归。
 
 ## Native so
 

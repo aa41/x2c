@@ -55,7 +55,7 @@ final class JavaExpressions {
             case 225: return "TR_BL";
             case 270: return "TOP_BOTTOM";
             case 315: return "TL_BR";
-            default: throw new AssertionError(angle);
+            default: throw new IllegalStateException("Unhandled X2C compiler case: " + angle);
         }
     }
 

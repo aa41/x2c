@@ -152,7 +152,7 @@ final class VerifiedHttpImageLoader implements ImageLoader {
             }
             return new String(output);
         } catch (NoSuchAlgorithmException impossible) {
-            throw new AssertionError(impossible);
+            throw new IllegalStateException(impossible);
         }
     }
 

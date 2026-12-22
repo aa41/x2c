@@ -25,7 +25,8 @@ X2C.init(
 `Resources.getIdentifier(name, "style", hostPackage)`。名称解析的 style 在开启资源裁剪时需要静态引用或
 `tools:keep`。宿主已有的原生 Style 可直接注册，无需修改 parent；也可以继承
 `X2cPluginContainer.Opaque` 或 `X2cPluginContainer.Translucent`。缺少默认/keyed 主题、名称不存在、ID
-不是 style、Profile 不匹配，或 floating/NoDisplay/ActionBar 结构都会 fail closed。插件 Manifest 中的
+不是 style、Profile 不匹配，或 floating/NoDisplay/ActionBar 结构都会 fail closed：
+该 style 不注册并上报 `x2c.plugin.theme` / `THEME_REJECTED`，宿主启动不受影响，只有依赖它的插件加载失败。插件 Manifest 中的
 Activity theme 不参与协议。全部 qualifier 变体必须保持相同 Profile；style ID 只解析一次，runtime 会在
 每次真正应用主题前按当前 Configuration 重新检查结构属性。
 
@@ -34,16 +35,16 @@ Activity theme 不参与协议。全部 qualifier 变体必须保持相同 Profi
 `themeKey` 也不生效。动态插件 Activity 不读取插件 Manifest，只使用 `themeKey` 和上述宿主主题表。
 同一宿主 APK 同时包含 normal AAR 与动态插件时，这两条规则仍互不覆盖。
 
-重复传入同一 Application 和等值配置是幂等操作，不会重新查询资源；不同 Application 或不同配置会报错且
+重复传入同一 Application 和等值配置是幂等操作，不会重新查询资源；不同 Application 或不同配置会上报 `API_MISUSE`，以首次为准，且
 不会改变已发布的不可变主题表。normal AAR 模式不需要 `PluginHostConfig`，继续单独调用 `X2C.init(...)`。
 
-代理加载器可使用 `X2C.init(realApplication, stableHostLoader, hostConfig)`。加载器必须能够解析同一份 X2C 共享类型；重复绑定同一 Application/加载器允许，不同对象则报错且不改变已有状态。这里不 Hook SDK，也不会自动检测 SDK 的加固完成时间。初始化后宿主必须保持应用环境稳定，各进程分别初始化。
+代理加载器可使用 `X2C.init(realApplication, stableHostLoader, hostConfig)`。加载器必须能够解析同一份 X2C 共享类型；重复绑定同一 Application/加载器允许，不同对象则上报 `API_MISUSE` 且不改变已有状态。这里不 Hook SDK，也不会自动检测 SDK 的加固完成时间。初始化后宿主必须保持应用环境稳定，各进程分别初始化。
 
 ## 代码身份
 
 `X2C.isPlugin(MyBusinessClass.class)` 按类的定义加载器识别代码归属，不能表示“当前调用者是谁”。插件调用宿主门面时，宿主门面类仍属于宿主。
 
-内置 PluginClassLoader 在构造时登记。组件安装入口校验 registry 的定义加载器和 ABI 后也会登记。仅加载资源模块的第三方加载器必须通过 `X2C.registerPluginClassLoader(definingLoader)` 显式登记真实定义加载器，并保证共享 runtime 来自宿主。宿主业务类则通过宿主加载器能否解析出同一个 Class 来识别，允许代理加载器对象不同。未登记、且不能由宿主解析为同一 Class 的代码会报错。已登记插件缺失 bootstrap 不会回退为系统资源。
+内置 PluginClassLoader 在构造时登记。组件安装入口校验 registry 的定义加载器和 ABI 后也会登记。仅加载资源模块的第三方加载器必须通过 `X2C.registerPluginClassLoader(definingLoader)` 显式登记真实定义加载器，并保证共享 runtime 来自宿主。宿主业务类则通过宿主加载器能否解析出同一个 Class 来识别，允许代理加载器对象不同。未登记、且不能由宿主解析为同一 Class 的代码会上报 `API_MISUSE`，并得到不可用的资源句柄。已登记插件缺失 bootstrap 不会回退为系统资源。
 
 ## 路由与 SDK
 
@@ -76,8 +77,8 @@ X2C.unregisterActivityLifecycleCallbacks(callbacks);
 - API 21–28 转发七项标准回调；API 29+ 同时转发十四项 pre/post 回调。容器原生
   `PreCreated` 发生时 delegate 尚未创建，因此不透传；在 delegate 完成 BaseContext 绑定后、业务
   `onCreate` 前补发插件 `PreCreated`，不会在旧 Android 上人为制造不存在的回调。
-- 有 owner 的插件范围按定义 ClassLoader 隔离，不按 Context 推测调用者；未登记的未知加载器明确
-  报错。两个插件若刻意共享同一加载器，则共享观察范围。宿主 owner（包括插件调用的宿主门面类）
+- 有 owner 的插件范围按定义 ClassLoader 隔离，不按 Context 推测调用者；未登记的未知加载器只
+  观察自身加载器内的 Activity，并上报 `API_MISUSE`。两个插件若刻意共享同一加载器，则共享观察范围。宿主 owner（包括插件调用的宿主门面类）
   选择全局范围，不能把门面类误当成插件 owner。
 - 同一 callback 对象、同一范围的重复注册幂等；不同范围独立管理。取消注册必须匹配原范围；
   未注册对象的取消为无操作。桥接仅取消自己注册的 wrapper，不会取消同对象直接注册的原生回调。

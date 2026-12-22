@@ -88,9 +88,9 @@ The plugin delegate is never attached by the framework, so only Activity APIs in
 (`activity-compiler/.../plugin-activity-api.txt`) are allowed. Use a listed callback or API, call
 `getContainerActivity().xxx(...)` when running the API on the host container is correct, or add the
 API to the table together with PluginActivity/PluginContainerActivity support (runtime ABI bump).
-A runtime `UnsupportedOperationException` from `ActivityApiBridge.requireFrameworkActivity` means a
-helper received the plugin delegate through an `Activity`-typed parameter; pass
-`getContainerActivity()` or use a supported API.
+A runtime `x2c.activity.unsupported_api` event means a helper received the plugin delegate through an
+`Activity`-typed parameter and the call ran on the host container instead; confirm that is correct,
+pass `getContainerActivity()` explicitly, or use a supported API.
 
 ### `depends on Java 8 interface desugaring of host-owned interfaces`
 
@@ -125,7 +125,8 @@ exist in the host package and survive shrinking. A Style classified as Transluce
 `PluginWindowProfile.TRANSLUCENT`; Opaque requires the default/explicit Opaque profile. Floating,
 NoDisplay, ActionBar, or qualifier variants that change the fixed profile fail closed. Do not work
 around a mismatch with business-side `setTheme()` because the framework chooses translucency from
-the Manifest container before delegate `onCreate`.
+the Manifest container before delegate `onCreate`; such a call is ignored and reported as
+`x2c.plugin.activity.theme` / `THEME_REJECTED`.
 
 ### Process death loses navigation/state
 

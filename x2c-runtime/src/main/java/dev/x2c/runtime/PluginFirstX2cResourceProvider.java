@@ -5,6 +5,7 @@ import android.content.res.ColorStateList;
 import android.content.res.Resources;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
+import android.util.TypedValue;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -138,8 +139,11 @@ final class PluginFirstX2cResourceProvider implements X2cResourceProvider {
         if (plugin.hasResource("fraction", name)) {
             return plugin.getFraction(name, base, parentBase);
         }
-        return hostResources.getFraction(
-                requireHostIdentifier("fraction", name), Math.round(base), Math.round(parentBase));
+        // Resources#getFraction only accepts int bases; resolve the TypedValue to keep float
+        // bases exact (0.5f must not round to 1).
+        TypedValue value = new TypedValue();
+        hostResources.getValue(requireHostIdentifier("fraction", name), value, true);
+        return value.getFraction(base, parentBase);
     }
 
     @Override

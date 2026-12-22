@@ -78,8 +78,8 @@ Activity. Every `android.app.Activity` API is classified by the compiler's proxy
   `startActivityIfNeeded`, framework Fragment/Loader managers, non-configuration instances.
 
 Calls through a plugin-typed receiver or `super` fail the build when unsupported. Calls through an
-`android.app.Activity`-typed parameter in helpers get a runtime guard that throws
-`UnsupportedOperationException` for a plugin delegate. When running an API on the host container is
+`android.app.Activity`-typed parameter in helpers get a runtime guard: for a plugin
+delegate the call is reported as `UNSUPPORTED_ACTIVITY_API` and runs on the host container. When running an API on the host container is
 genuinely correct, call `getContainerActivity().api(...)` explicitly. Plugin code must not call
 third-party SDKs directly; list the needed capabilities as host-provided interfaces instead.
 
@@ -188,9 +188,12 @@ a low-level API for hosts that manage delivery entirely themselves; it shares th
 
 - Activity containers: 8 slots for each `windowProfile + launchMode` pair, process-wide, doubled by a
   separate config-handling family for Activities that declare `configChanges` (128 fixed
-  declarations total). `standard` can create multiple instances per assigned slot; distinct
-  targets still consume assignment capacity.
-- Service containers: 8 process-wide.
+  declarations total). A full pool never fails a launch: idle slots are reclaimed,
+  `standard`/`singleTop` share live slots, and `singleTask`/`singleInstance` beyond 8 live instances
+  open as `standard` with `CONTAINER_POOL_EXHAUSTED`. One plugin may declare at most 8
+  `singleTask`/`singleInstance` Activities per family (build error).
+- Service containers: 8 in use at once, process-wide. When all are busy, `startService` returns null
+  and `bindService` returns false.
 - Receivers are explicit/non-exported routes. Ordered state and `goAsync()` are bridged.
 - Providers use virtual authorities and a supported ContentResolver subset. Unsupported caller
   identity and ProviderClient APIs fail the build.

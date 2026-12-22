@@ -36,12 +36,13 @@ public final class HttpPluginDownloader implements PluginDownloader {
             if (status == HttpURLConnection.HTTP_PARTIAL && request.offset > 0) {
                 Matcher range = CONTENT_RANGE.matcher(
                         String.valueOf(connection.getHeaderField("Content-Range")));
-                if (!range.find() || Long.parseLong(range.group(1)) != request.offset) {
+                if (!range.find() || parseRangeValue(range.group(1), request) != request.offset) {
                     throw new IOException("Server returned a mismatched Content-Range for "
                             + request.url);
                 }
                 startOffset = request.offset;
-                totalLength = "*".equals(range.group(3)) ? -1L : Long.parseLong(range.group(3));
+                totalLength = "*".equals(range.group(3))
+                        ? -1L : parseRangeValue(range.group(3), request);
             } else if (status == HttpURLConnection.HTTP_OK) {
                 startOffset = 0L;
                 totalLength = contentLength(connection);
@@ -71,6 +72,15 @@ public final class HttpPluginDownloader implements PluginDownloader {
             return Long.parseLong(value.trim());
         } catch (NumberFormatException ignored) {
             return -1L;
+        }
+    }
+
+    private static long parseRangeValue(String value, Request request) throws IOException {
+        try {
+            return Long.parseLong(value);
+        } catch (NumberFormatException error) {
+            throw new IOException("Server returned an invalid Content-Range for " + request.url,
+                    error);
         }
     }
 }

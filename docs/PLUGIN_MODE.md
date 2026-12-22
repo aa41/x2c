@@ -82,6 +82,7 @@ x2c {
   ClassLoader 后调用：
 
 ```java
+// throws PluginException（受检异常）：能否安装取决于下发的插件
 PluginComponentRegistry registry =
         PluginComponentManager.loadAndInstall(appContext, pluginClassLoader);
 ```

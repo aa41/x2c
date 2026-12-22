@@ -21,6 +21,11 @@ android {
         checkReleaseBuilds = false
     }
 
+    testOptions {
+        // PublicApiSafetyTest runs the host facades against no-op framework classes.
+        unitTests.isReturnDefaultValues = true
+    }
+
     publishing {
         singleVariant("release") {
             withSourcesJar()
@@ -44,6 +49,7 @@ val jvmTestLibraries by configurations.creating
 
 dependencies {
     jvmTestLibraries("junit:junit:4.13.2")
+    testImplementation("junit:junit:4.13.2")
     implementation(project(":x2c-runtime"))
     api(project(":x2c-plugin-api"))
     api(project(":x2c-plugin-loader"))
@@ -62,6 +68,12 @@ val compileRuntimeCoreTest by tasks.registering(JavaCompile::class) {
         ),
         layout.projectDirectory.file(
             "src/main/java/dev/x2c/plugin/runtime/PluginSlotAllocator.java",
+        ),
+        layout.projectDirectory.file(
+            "src/main/java/dev/x2c/plugin/runtime/PluginServiceSlots.java",
+        ),
+        layout.projectDirectory.file(
+            "src/coreTest/java/dev/x2c/plugin/runtime/PluginServiceSlotsTest.java",
         ),
         layout.projectDirectory.file(
             "src/main/java/dev/x2c/plugin/runtime/ContainerFamily.java",

@@ -17,6 +17,7 @@ import android.os.CancellationSignal;
 import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
 import android.util.Size;
+import dev.x2c.runtime.X2cSafety;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
@@ -25,8 +26,18 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 
-/** Static bytecode-rewrite targets for ContentResolver URI virtualization. */
+/**
+ * Static bytecode-rewrite targets for ContentResolver URI virtualization.
+ *
+ * <p>An overload the running Android version does not have is served by its older equivalent. When
+ * there is none, the call is reported and answered like a Provider without a result.</p>
+ */
 public final class PluginContentResolver {
+    // ContentResolver.QUERY_ARG_SQL_*, declared since API 26.
+    private static final String SQL_SELECTION = "android:query-arg-sql-selection";
+    private static final String SQL_SELECTION_ARGS = "android:query-arg-sql-selection-args";
+    private static final String SQL_SORT_ORDER = "android:query-arg-sql-sort-order";
+
     private PluginContentResolver() {}
 
     public static Cursor query(
@@ -58,7 +69,11 @@ public final class PluginContentResolver {
             String[] projection,
             Bundle queryArgs,
             CancellationSignal signal) {
-        requireApi(26, "ContentResolver.query(Bundle)");
+        if (Build.VERSION.SDK_INT < 26) {
+            Bundle args = queryArgs == null ? new Bundle() : queryArgs;
+            return resolver.query(route(uri), projection, args.getString(SQL_SELECTION),
+                    args.getStringArray(SQL_SELECTION_ARGS), args.getString(SQL_SORT_ORDER), signal);
+        }
         return resolver.query(route(uri), projection, queryArgs, signal);
     }
 
@@ -78,7 +93,7 @@ public final class PluginContentResolver {
     @TargetApi(30)
     public static Uri insert(
             ContentResolver resolver, Uri uri, ContentValues values, Bundle extras) {
-        requireApi(30, "ContentResolver.insert(Bundle)");
+        if (Build.VERSION.SDK_INT < 30) return insert(resolver, uri, values);
         return restoreNullable(resolver.insert(route(uri), values, extras));
     }
 
@@ -93,7 +108,12 @@ public final class PluginContentResolver {
 
     @TargetApi(30)
     public static int delete(ContentResolver resolver, Uri uri, Bundle extras) {
-        requireApi(30, "ContentResolver.delete(Bundle)");
+        if (Build.VERSION.SDK_INT < 30) {
+            // Without a translatable selection the old overload would delete every row.
+            String selection = extras == null ? null : extras.getString(SQL_SELECTION);
+            if (selection == null) return unsupported("delete(Bundle)", 0);
+            return delete(resolver, uri, selection, extras.getStringArray(SQL_SELECTION_ARGS));
+        }
         return resolver.delete(route(uri), extras);
     }
 
@@ -109,7 +129,12 @@ public final class PluginContentResolver {
     @TargetApi(30)
     public static int update(
             ContentResolver resolver, Uri uri, ContentValues values, Bundle extras) {
-        requireApi(30, "ContentResolver.update(Bundle)");
+        if (Build.VERSION.SDK_INT < 30) {
+            String selection = extras == null ? null : extras.getString(SQL_SELECTION);
+            if (selection == null) return unsupported("update(Bundle)", 0);
+            return update(resolver, uri, values, selection,
+                    extras.getStringArray(SQL_SELECTION_ARGS));
+        }
         return resolver.update(route(uri), values, extras);
     }
 
@@ -119,9 +144,12 @@ public final class PluginContentResolver {
             String method,
             String arg,
             Bundle extras) {
+        Uri routed = route(uri);
+        // Providers outside the plugin must receive the caller's extras untouched.
+        if (routed == uri) return resolver.call(uri, method, arg, extras);
         Bundle routedExtras = extras == null ? new Bundle() : new Bundle(extras);
         routedExtras.putString(PluginProviderManager.CALL_URI_KEY, uri.toString());
-        Bundle result = resolver.call(route(uri), method, arg, routedExtras);
+        Bundle result = resolver.call(routed, method, arg, routedExtras);
         setResultClassLoader(result, uri.getAuthority());
         return result;
     }
@@ -133,7 +161,10 @@ public final class PluginContentResolver {
             String method,
             String arg,
             Bundle extras) {
-        requireApi(29, "ContentResolver.call(authority)");
+        if (Build.VERSION.SDK_INT < 29) {
+            return call(resolver, new Uri.Builder().scheme("content").authority(authority).build(),
+                    method, arg, extras);
+        }
         if (PluginProviderManager.classLoaderForAuthority(authority) == null) {
             return resolver.call(authority, method, arg, extras);
         }
@@ -166,7 +197,7 @@ public final class PluginContentResolver {
     @TargetApi(26)
     public static boolean refresh(
             ContentResolver resolver, Uri uri, Bundle extras, CancellationSignal signal) {
-        requireApi(26, "ContentResolver.refresh");
+        if (Build.VERSION.SDK_INT < 26) return unsupported("refresh", false);
         return resolver.refresh(route(uri), extras, signal);
     }
 
@@ -186,7 +217,11 @@ public final class PluginContentResolver {
     @TargetApi(24)
     public static void notifyChange(
             ContentResolver resolver, Uri uri, ContentObserver observer, int flags) {
-        requireApi(24, "ContentResolver.notifyChange(flags)");
+        if (Build.VERSION.SDK_INT < 24) {
+            resolver.notifyChange(route(uri), observer,
+                    (flags & ContentResolver.NOTIFY_SYNC_TO_NETWORK) != 0);
+            return;
+        }
         resolver.notifyChange(route(uri), observer, flags);
     }
 
@@ -196,7 +231,10 @@ public final class PluginContentResolver {
             Collection<Uri> uris,
             ContentObserver observer,
             int flags) {
-        requireApi(30, "ContentResolver.notifyChange(Collection)");
+        if (Build.VERSION.SDK_INT < 30) {
+            for (Uri uri : uris) notifyChange(resolver, uri, observer, flags);
+            return;
+        }
         List<Uri> routed = new ArrayList<Uri>(uris.size());
         for (Uri uri : uris) routed.add(route(uri));
         resolver.notifyChange(routed, observer, flags);
@@ -273,7 +311,9 @@ public final class PluginContentResolver {
     public static Bitmap loadThumbnail(
             ContentResolver resolver, Uri uri, Size size, CancellationSignal signal)
             throws IOException {
-        requireApi(29, "ContentResolver.loadThumbnail");
+        if (Build.VERSION.SDK_INT < 29) {
+            throw new IOException("ContentResolver.loadThumbnail requires Android API 29+");
+        }
         return resolver.loadThumbnail(route(uri), size, signal);
     }
 
@@ -315,9 +355,9 @@ public final class PluginContentResolver {
         if (loader != null) result.setClassLoader(loader);
     }
 
-    private static void requireApi(int api, String operation) {
-        if (Build.VERSION.SDK_INT < api) {
-            throw new UnsupportedOperationException(operation + " requires Android API " + api + '+');
-        }
+    private static <T> T unsupported(String operation, T result) {
+        X2cSafety.misuse("ContentResolver." + operation,
+                "Not available on Android API " + Build.VERSION.SDK_INT + "; returned " + result);
+        return result;
     }
 }

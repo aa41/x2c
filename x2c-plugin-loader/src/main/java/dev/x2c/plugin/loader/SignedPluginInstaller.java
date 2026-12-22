@@ -2,6 +2,7 @@ package dev.x2c.plugin.loader;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 import dev.x2c.runtime.PluginClassLoader;
 import dev.x2c.runtime.X2C;
 import java.io.File;
@@ -9,7 +10,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.security.GeneralSecurityException;
 import java.security.PublicKey;
-import java.util.Objects;
 
 /**
  * Installs server-delivered code only after digest and publisher-signature verification.
@@ -40,11 +40,9 @@ public final class SignedPluginInstaller {
             InputStream dexPayload,
             byte[] signature,
             PublicKey publisherKey) throws IOException, GeneralSecurityException {
-        Objects.requireNonNull(context, "context");
-        Objects.requireNonNull(descriptor, "descriptor");
-        Objects.requireNonNull(dexPayload, "dexPayload");
-        Objects.requireNonNull(signature, "signature");
-        Objects.requireNonNull(publisherKey, "publisherKey");
+        if (context == null || descriptor == null || dexPayload == null) {
+            throw new IOException("Context, descriptor and payload are required");
+        }
         PluginStore store = store(context);
         migrateLegacyVersion(context, store, descriptor.pluginId);
         try {
@@ -59,23 +57,33 @@ public final class SignedPluginInstaller {
         }
     }
 
-    public static PluginClassLoader createClassLoader(Context context, PluginPackage plugin) {
-        Objects.requireNonNull(context, "context");
-        Objects.requireNonNull(plugin, "plugin");
+    /** The checked exception makes hosts that manage delivery themselves handle a failed load. */
+    public static PluginClassLoader createClassLoader(Context context, PluginPackage plugin)
+            throws IOException {
+        if (context == null || plugin == null) {
+            throw new IOException("Context and plugin package are required");
+        }
         File optimized = new File(context.getCodeCacheDir(),
                 "x2c-plugins/" + plugin.pluginId + "/" + plugin.versionCode);
-        if (!optimized.isDirectory() && !optimized.mkdirs()) {
-            throw new IllegalStateException("Cannot create plugin code-cache directory: " + optimized);
+        // API 26+ ignores the optimized directory, so failing to create it must not matter there.
+        if (Build.VERSION.SDK_INT < 26 && !optimized.isDirectory() && !optimized.mkdirs()) {
+            throw new IOException("Cannot create plugin code-cache directory: " + optimized);
         }
         // System.loadLibrary called by a plugin class resolves against this directory only.
         String librarySearchPath = plugin.nativeLibraryDirectory == null
                 ? null : plugin.nativeLibraryDirectory.getAbsolutePath();
-        return X2C.createPluginClassLoader(
-                plugin.dexFile.getAbsolutePath(), optimized.getAbsolutePath(), librarySearchPath);
+        try {
+            return X2C.createPluginClassLoader(plugin.dexFile.getAbsolutePath(),
+                    optimized.getAbsolutePath(), librarySearchPath);
+        } catch (RuntimeException | LinkageError failure) {
+            throw new IOException("Cannot create the plugin ClassLoader for " + plugin.pluginId,
+                    failure);
+        }
     }
 
     /** Carries an older SharedPreferences downgrade record into the store; never lowers it. */
     public static void migrateLegacyVersion(Context context, String pluginId) throws IOException {
+        if (context == null) throw new IOException("Context is required");
         migrateLegacyVersion(context, store(context), pluginId);
     }
 

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Application;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
+import android.util.Log;
 import android.view.ContextThemeWrapper;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -42,9 +43,8 @@ public final class PluginThemeRegistry {
             ResolvedCatalog current = catalog;
             if (current != null) {
                 if (current.application != application || !current.config.sameAs(config)) {
-                    throw new IllegalStateException(
-                            "X2C was already initialized with a different host/plugin theme "
-                                    + "configuration");
+                    X2cSafety.misuse("X2C.init", "X2C was already initialized with a different "
+                            + "host/plugin theme configuration; the first one stays in effect");
                 }
                 return;
             }
@@ -130,15 +130,33 @@ public final class PluginThemeRegistry {
 
     private static ResolvedCatalog resolve(Application application, PluginHostConfig config) {
         ResolvedStyle defaultTheme = config.defaultActivityTheme == null
-                ? null : resolveReference(
+                ? null : resolveOrReject(
                         application, "<host-default>", config.defaultActivityTheme);
         Map<String, ResolvedStyle> themes = new LinkedHashMap<String, ResolvedStyle>();
         for (Map.Entry<String, PluginHostConfig.ThemeReference> entry
                 : config.activityThemes.entrySet()) {
-            themes.put(entry.getKey(),
-                    resolveReference(application, entry.getKey(), entry.getValue()));
+            ResolvedStyle style = resolveOrReject(application, entry.getKey(), entry.getValue());
+            if (style != null) themes.put(entry.getKey(), style);
         }
         return new ResolvedCatalog(application, config, defaultTheme, themes);
+    }
+
+    /**
+     * A style can be fine in a debug build and missing after release resource shrinking or on one
+     * configuration. This runs in Application.onCreate, so an unusable style is reported and left
+     * unregistered: only plugins that require it fail to load.
+     */
+    private static ResolvedStyle resolveOrReject(
+            Application application, String themeKey, PluginHostConfig.ThemeReference reference) {
+        try {
+            return resolveReference(application, themeKey, reference);
+        } catch (RuntimeException rejected) {
+            Log.e("X2cThemes", "Plugin Activity theme is not usable: " + themeKey, rejected);
+            X2cMonitor.report(X2cEvent.builder("x2c.plugin.theme")
+                    .failure(X2cEvent.ErrorCodes.THEME_REJECTED, rejected)
+                    .attribute("themeKey", themeKey));
+            return null;
+        }
     }
 
     private static ResolvedStyle resolveReference(

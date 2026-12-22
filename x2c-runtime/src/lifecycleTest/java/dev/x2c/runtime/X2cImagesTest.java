@@ -148,9 +148,17 @@ public final class X2cImagesTest {
         RecordingLoader loader = install();
         ImageView view = new ImageView();
         X2cImages.load(view, MODULE, "a");
+        final AtomicInteger failures = new AtomicInteger();
+        X2cImages.load(view, MODULE, "missing", new ImageLoadAdapter() {
+            @Override public void onFailure(ImageAsset asset, Throwable error) {
+                check("missing".equals(asset.name), "failure must name the requested image");
+                failures.incrementAndGet();
+            }
+        });
+        check(failures.get() == 1, "an unknown image must end in onFailure, not in a crash");
         try {
-            X2cImages.load(view, MODULE, "missing");
-            throw new AssertionError("expected unknown image failure");
+            X2cImages.get(MODULE, "missing");
+            throw new AssertionError("metadata of an unknown image must not be invented");
         } catch (IllegalArgumentException expected) {
             // expected
         }

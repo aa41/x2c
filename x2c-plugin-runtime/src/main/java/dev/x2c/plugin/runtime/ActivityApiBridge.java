@@ -32,8 +32,9 @@ public final class ActivityApiBridge {
 
     /**
      * Guard for unsupported Activity APIs called through a framework-typed {@code Activity}
-     * reference. Host Activities and {@code getContainerActivity()} pass through unchanged; a plugin
-     * delegate fails fast instead of running the API against unattached framework state.
+     * reference, typically inside a shared utility. Host Activities pass through unchanged. For a
+     * plugin delegate the call is reported and runs on the host container: the delegate has no
+     * framework state, and the real Activity is the only instance that can serve the API.
      */
     public static Activity requireFrameworkActivity(Activity receiver, String api) {
         Activity activity = Objects.requireNonNull(receiver, "activity");
@@ -41,13 +42,10 @@ public final class ActivityApiBridge {
             dev.x2c.runtime.X2cMonitor.report(dev.x2c.runtime.X2cEvent
                     .builder("x2c.activity.unsupported_api")
                     .failure(dev.x2c.runtime.X2cEvent.ErrorCodes.UNSUPPORTED_ACTIVITY_API, null)
-                    .plugin(((PluginActivity) activity).getPluginId(), 0L)
+                    .plugin(((PluginActivity) activity).pluginIdOrNull(), 0L)
                     .attribute("api", api)
                     .attribute("activity", activity.getClass().getName()));
-            throw new UnsupportedOperationException("Activity API " + api
-                    + " is not supported on plugin Activity " + activity.getClass().getName()
-                    + ". Call getContainerActivity() explicitly if running it on the host "
-                    + "container is correct.");
+            return target(activity);
         }
         return activity;
     }
@@ -119,8 +117,14 @@ public final class ActivityApiBridge {
 
     public static void requestPermissions(
             Activity receiver, String[] permissions, int requestCode) {
+        if (receiver instanceof PluginActivity) {
+            ((PluginActivity) receiver).requestPluginPermissions(permissions, requestCode);
+            return;
+        }
         if (Build.VERSION.SDK_INT < 23) {
-            throw new UnsupportedOperationException("requestPermissions requires Android API 23+");
+            dev.x2c.runtime.X2cSafety.misuse("Activity.requestPermissions",
+                    "Not available before Android API 23; permissions are granted at install time");
+            return;
         }
         target(receiver).requestPermissions(permissions, requestCode);
     }

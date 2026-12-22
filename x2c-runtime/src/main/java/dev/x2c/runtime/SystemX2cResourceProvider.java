@@ -1,12 +1,15 @@
 package dev.x2c.runtime;
 
+import android.annotation.TargetApi;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
 import android.graphics.drawable.Drawable;
+import android.icu.text.PluralRules;
 import android.os.Build;
 import android.util.TypedValue;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -113,8 +116,11 @@ final class SystemX2cResourceProvider implements X2cResourceProvider {
 
     @Override
     public float getFraction(String name, float base, float parentBase) {
-        return resources.getFraction(
-                getIdentifier("fraction", name), Math.round(base), Math.round(parentBase));
+        // Resources#getFraction only accepts int bases; resolve the TypedValue to keep float
+        // bases exact (0.5f must not round to 1).
+        TypedValue value = new TypedValue();
+        resources.getValue(getIdentifier("fraction", name), value, true);
+        return value.getFraction(base, parentBase);
     }
 
     @Override
@@ -153,20 +159,54 @@ final class SystemX2cResourceProvider implements X2cResourceProvider {
 
     @Override
     public String getPlural(String name, X2cQuantity quantity, Object... arguments) {
-        throw new UnsupportedOperationException(
-                "X2C system-resource mode requires an integer quantity for @plurals/" + name
-                        + "; call Android Resources#getQuantityString directly");
+        int identifier = getIdentifier("plurals", name);
+        int count = representative(quantity);
+        return arguments.length == 0
+                ? resources.getQuantityString(identifier, count)
+                : resources.getQuantityString(identifier, count, arguments);
     }
 
     @Override
     public CharSequence getQuantityText(String name, X2cQuantity quantity) {
-        return getPlural(name, quantity);
+        return resources.getQuantityText(getIdentifier("plurals", name), representative(quantity));
     }
 
     @Override
     public String getQuantityString(
             String name, X2cQuantity quantity, Object... arguments) {
         return getPlural(name, quantity, arguments);
+    }
+
+    /**
+     * An integer that Android maps to {@code quantity} in the current locale. The number itself is
+     * never displayed: format arguments are supplied separately. A category the locale does not use
+     * selects its "other" text, as Android does.
+     */
+    private int representative(X2cQuantity quantity) {
+        Objects.requireNonNull(quantity, "quantity");
+        if (Build.VERSION.SDK_INT >= 24) return representative24(quantity);
+        switch (quantity) {
+            case ZERO: return 0;
+            case ONE: return 1;
+            case TWO: return 2;
+            case FEW: return 3;
+            case MANY: return 11;
+            default: return 100;
+        }
+    }
+
+    @TargetApi(24)
+    private int representative24(X2cQuantity quantity) {
+        PluralRules rules = PluralRules.forLocale(
+                resources.getConfiguration().getLocales().get(0));
+        String keyword = quantity.name().toLowerCase(Locale.ROOT);
+        int other = 100;
+        for (int count = 0; count <= 200; count++) {
+            String selected = rules.select(count);
+            if (keyword.equals(selected)) return count;
+            if (PluralRules.KEYWORD_OTHER.equals(selected)) other = count;
+        }
+        return keyword.equals(rules.select(1000000)) ? 1000000 : other;
     }
 
     @Override

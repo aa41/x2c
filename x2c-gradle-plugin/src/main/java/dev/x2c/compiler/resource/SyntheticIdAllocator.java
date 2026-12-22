@@ -39,7 +39,7 @@ final class SyntheticIdAllocator {
         if (type.equals("array")) return 0x77000000;
         if (type.equals("plurals")) return 0x78000000;
         if (type.equals("fraction")) return 0x79000000;
-        throw new AssertionError("Unknown R2 resource type: " + type);
+        throw new IllegalStateException("Unknown R2 resource type: " + type);
     }
 
     private static void assignIds(
@@ -69,7 +69,7 @@ final class SyntheticIdAllocator {
             int hash = ((bytes[0] & 0xff) << 16) | ((bytes[1] & 0xff) << 8) | (bytes[2] & 0xff);
             return prefix | hash;
         } catch (NoSuchAlgorithmException impossible) {
-            throw new AssertionError(impossible);
+            throw new IllegalStateException("SHA-256 is unavailable", impossible);
         }
     }
 }

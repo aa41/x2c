@@ -28,6 +28,9 @@ public final class PluginSpec {
     public final String entryClassName;
 
     private PluginSpec(Builder builder) throws PluginException {
+        if (builder.descriptor == null || builder.descriptor.length == 0) {
+            throw new PluginException("CONFIG_INVALID", "Missing plugin descriptor");
+        }
         try {
             descriptor = PluginDescriptor.parse(new ByteArrayInputStream(builder.descriptor));
         } catch (IOException error) {
@@ -103,7 +106,7 @@ public final class PluginSpec {
         private long expectedVersionCode;
 
         private Builder(byte[] descriptor, byte[] signature, String payloadUrl) {
-            this.descriptor = Objects.requireNonNull(descriptor, "descriptor");
+            this.descriptor = descriptor;
             this.signature = signature;
             this.payloadUrl = payloadUrl;
         }

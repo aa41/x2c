@@ -113,7 +113,13 @@ public final class PluginProviderManager {
             }
         } catch (RuntimeException | Error failure) {
             removeEntries(registry.pluginId());
-            for (ContentProvider provider : created) provider.shutdown();
+            for (ContentProvider provider : created) {
+                try {
+                    provider.shutdown();
+                } catch (RuntimeException | Error cleanupFailure) {
+                    if (cleanupFailure != failure) failure.addSuppressed(cleanupFailure);
+                }
+            }
             throw failure;
         }
     }
@@ -127,8 +133,7 @@ public final class PluginProviderManager {
     }
 
     public static Uri route(Uri originalUri) {
-        Objects.requireNonNull(originalUri, "originalUri");
-        if (!"content".equals(originalUri.getScheme())) return originalUri;
+        if (originalUri == null || !"content".equals(originalUri.getScheme())) return originalUri;
         String authority = originalUri.getAuthority();
         if (authority == null) return originalUri;
         Entry entry;
@@ -148,10 +153,28 @@ public final class PluginProviderManager {
         return builder.build();
     }
 
+    /**
+     * Original URI behind a routed one. A URI this process cannot resolve (malformed, or saved
+     * before an upgrade changed the plugin's authorities) is reported and returned unchanged.
+     */
     public static Uri restore(Uri routedUri) {
+        if (routedUri == null) return null;
+        try {
+            return restoreStrict(routedUri);
+        } catch (RuntimeException unresolvable) {
+            RuntimeReports.componentUnavailable(
+                    "provider", PluginContainerProvider.class, null, unresolvable);
+            return routedUri;
+        }
+    }
+
+    private static Uri restoreStrict(Uri routedUri) {
         Objects.requireNonNull(routedUri, "routedUri");
-        if (!"content".equals(routedUri.getScheme())
-                || !requireContainerAuthority().equals(routedUri.getAuthority())) {
+        String hostAuthority = containerAuthority;
+        if (hostAuthority == null
+                || !"content".equals(routedUri.getScheme())
+                || !hostAuthority.equals(routedUri.getAuthority())) {
+            // Before any plugin install no URI can be routed, so nothing needs restoring.
             return routedUri;
         }
         List<String> segments = routedUri.getPathSegments();
@@ -174,8 +197,35 @@ public final class PluginProviderManager {
     }
 
     static ContentProvider provider(Uri routedUri) {
-        Uri original = restore(routedUri);
+        Uri original = restoreStrict(routedUri);
         return requireProvider(requireEntry(original.getAuthority()));
+    }
+
+    /**
+     * Framework-facing lookup for the container Provider. A routed URI can outlive the plugin
+     * load that produced it (saved in a database or notification, used from a fresh process, or
+     * after an upgrade removed the Provider). Such a call is reported and answered with an empty
+     * result instead of throwing into the host or across Binder into the caller. An authority that
+     * moved to another plugin is denied the same way: it never reaches that plugin's Provider.
+     */
+    static ContentProvider providerOrNull(Uri routedUri) {
+        try {
+            return provider(routedUri);
+        } catch (RuntimeException unavailable) {
+            String pluginId = null;
+            java.util.List<String> segments = routedUri == null
+                    ? null : routedUri.getPathSegments();
+            if (segments != null && !segments.isEmpty()) pluginId = segments.get(0);
+            RuntimeReports.componentUnavailable(
+                    "provider", PluginContainerProvider.class, pluginId, unavailable);
+            return null;
+        }
+    }
+
+    /** Called from the container's onCreate; the host package fixes the container authority. */
+    static void attachContainer(Context context) {
+        if (context == null || containerAuthority != null) return;
+        containerAuthority = context.getPackageName() + AUTHORITY_SUFFIX;
     }
 
     static ContentProviderResult[] applyBatch(
@@ -186,7 +236,12 @@ public final class PluginProviderManager {
             entry = BY_AUTHORITY.get(authority);
         }
         if (entry == null) return null;
-        return requireProvider(entry).applyBatch(operations);
+        ContentProvider provider = entry.provider;
+        if (provider == null) {
+            throw new OperationApplicationException(
+                    "Plugin ContentProvider is still being installed: " + entry.info.className);
+        }
+        return provider.applyBatch(operations);
     }
 
     static ClassLoader classLoaderForAuthority(String authority) {
@@ -196,6 +251,8 @@ public final class PluginProviderManager {
         }
     }
 
+    // Plugin Provider callbacks below run plugin code; exceptions propagate as from a native
+    // Provider.
     static void onConfigurationChanged(Configuration configuration) {
         for (ContentProvider provider : snapshotProviders()) {
             provider.onConfigurationChanged(configuration);

@@ -3,7 +3,6 @@ package dev.x2c.runtime;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Objects;
 
 /**
  * One immutable observability event from the X2C runtime, plugin delivery pipeline, or business code.
@@ -38,9 +37,45 @@ public final class X2cEvent {
         /** A {@code lib/} entry of the payload is not a plain {@code lib/<abi>/lib*.so} file. */
         public static final String NATIVE_LIBRARY_INVALID = "NATIVE_LIBRARY_INVALID";
         public static final String LOAD_FAILED = "LOAD_FAILED";
+        /**
+         * An unexpected exception inside X2C (an SDK bug or an unforeseen environment) that was
+         * contained instead of crashing the host. Always carries the cause.
+         */
+        public static final String INTERNAL_ERROR = "INTERNAL_ERROR";
+        /**
+         * A framework-delivered Service start/bind, broadcast or provider call targeted a plugin
+         * component that is not available in this process (plugin not loaded yet, or removed by an
+         * upgrade). The call was dropped or answered with an empty result.
+         */
+        public static final String COMPONENT_UNAVAILABLE = "COMPONENT_UNAVAILABLE";
+        /** A plugin used a component API the container cannot honor; X2C applied a safe default. */
+        public static final String UNSUPPORTED_COMPONENT_API = "UNSUPPORTED_COMPONENT_API";
+        /** A plugin set a style that is not a host-registered plugin theme; the call was ignored. */
+        public static final String THEME_REJECTED = "THEME_REJECTED";
+        /** All host containers of one kind are in use; the launch was degraded or refused. */
+        public static final String CONTAINER_POOL_EXHAUSTED = "CONTAINER_POOL_EXHAUSTED";
+        /** The previous process died while this plugin version was loading or opening a page. */
+        public static final String PLUGIN_CRASHED = "PLUGIN_CRASHED";
+        /** Consecutive {@link #PLUGIN_CRASHED} deaths; the version is refused for a cooldown. */
+        public static final String PLUGIN_CRASH_BLOCKED = "PLUGIN_CRASH_BLOCKED";
+        /** The current theme lacks a referenced android attribute; a platform default was used. */
+        public static final String THEME_ATTRIBUTE_MISSING = "THEME_ATTRIBUTE_MISSING";
+        /** The host or a plugin used an X2C API incorrectly; see {@link X2cSafety}. */
+        public static final String API_MISUSE = "API_MISUSE";
+        /** A resource was requested by a name neither the plugin nor the host defines. */
+        public static final String RESOURCE_MISSING = "RESOURCE_MISSING";
+        /** Used when a failure event was reported without an error code. */
+        public static final String UNSPECIFIED = "UNSPECIFIED";
         public static final String CONTAINER_RESTORE_FAILED = "CONTAINER_RESTORE_FAILED";
+        /** A reused container could not relaunch an Intent meant for another plugin Activity. */
+        public static final String CONTAINER_REDIRECT_FAILED = "CONTAINER_REDIRECT_FAILED";
         public static final String UNSUPPORTED_ACTIVITY_API = "UNSUPPORTED_ACTIVITY_API";
         public static final String IMAGE_LOAD_FAILED = "IMAGE_LOAD_FAILED";
+        /**
+         * A generated layout root was inflated into a parent without a compiled LayoutParams
+         * contract; only size and margins were kept. Declare the parent in x2c.customViewsFile.
+         */
+        public static final String LAYOUT_PARAMS_FALLBACK = "LAYOUT_PARAMS_FALLBACK";
         public static final String ROUTE_INVALID = "ROUTE_INVALID";
         public static final String ROUTE_NOT_FOUND = "ROUTE_NOT_FOUND";
         public static final String ROUTE_INTERCEPTED = "ROUTE_INTERCEPTED";
@@ -117,14 +152,12 @@ public final class X2cEvent {
         private long timestampMs = System.currentTimeMillis();
 
         private Builder(String name) {
-            if (name == null || name.trim().isEmpty()) {
-                throw new IllegalArgumentException("Event name is required");
-            }
-            this.name = name;
+            // Reporting must never fail its caller; incomplete events stay recognizable instead.
+            this.name = name == null || name.trim().isEmpty() ? "x2c.unnamed" : name;
         }
 
         public Builder status(Status value) {
-            status = Objects.requireNonNull(value, "status");
+            if (value != null) status = value;
             return this;
         }
 
@@ -133,7 +166,7 @@ public final class X2cEvent {
         /** Marks the event failed with a stable code; {@code cause} may be null. */
         public Builder failure(String code, Throwable cause) {
             status = Status.FAILURE;
-            errorCode = Objects.requireNonNull(code, "code");
+            errorCode = code == null ? ErrorCodes.UNSPECIFIED : code;
             error = cause;
             return this;
         }
@@ -150,7 +183,7 @@ public final class X2cEvent {
         }
 
         public Builder attribute(String key, Object value) {
-            attributes.put(Objects.requireNonNull(key, "key"), String.valueOf(value));
+            if (key != null) attributes.put(key, String.valueOf(value));
             return this;
         }
 
@@ -161,7 +194,7 @@ public final class X2cEvent {
 
         public X2cEvent build() {
             if (status == Status.FAILURE && errorCode == null) {
-                throw new IllegalStateException("Failure events require an error code");
+                errorCode = ErrorCodes.UNSPECIFIED;
             }
             return new X2cEvent(this, new LinkedHashMap<String, String>(attributes));
         }

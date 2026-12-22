@@ -185,16 +185,18 @@ public final class ActivityJarTransformerSelfTest {
                 }, 0);
         require(emitted[0], "Registry must construct PluginActivityInfo with the configChanges mask");
 
-        Path overflow = root.resolve("config-overflow.jar");
+        // standard containers are shared at runtime, so page count is not limited by the pool.
+        Path manyPages = root.resolve("config-many-pages.jar");
         try (JarOutputStream jar = new JarOutputStream(
-                new BufferedOutputStream(new FileOutputStream(overflow.toFile())))) {
+                new BufferedOutputStream(new FileOutputStream(manyPages.toFile())))) {
             for (int index = 0; index < 9; index++) {
                 add(jar, "sample/Rotating" + index + ".class",
                         configActivity("sample/Rotating" + index, "ORIENTATION"));
             }
         }
-        expectFailure(overflow, root.resolve("config-overflow-output.jar"),
-                "more than 8 OPAQUE_CONFIG STANDARD");
+        new ActivityJarTransformer().transform(
+                manyPages.toFile(), root.resolve("config-many-pages-output.jar").toFile(),
+                "sample.many");
 
         Path unknown = root.resolve("config-unknown.jar");
         try (JarOutputStream jar = new JarOutputStream(

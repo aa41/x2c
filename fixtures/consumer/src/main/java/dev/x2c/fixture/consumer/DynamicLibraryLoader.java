@@ -308,7 +308,7 @@ public final class DynamicLibraryLoader {
     private static void verifySharedRuntime(PluginClassLoader candidate)
             throws ClassNotFoundException {
         if (X2C.isPlugin(candidate.loadClass(DynamicLibraryLoader.class.getName()))) {
-            throw new AssertionError("A host class resolved through a plugin was misidentified as plugin code");
+            throw new IllegalStateException("A host class resolved through a plugin was misidentified as plugin code");
         }
         if (candidate.loadClass(X2C.class.getName()) != X2C.class
                 || candidate.loadClass(X2cResources.class.getName()) != X2cResources.class

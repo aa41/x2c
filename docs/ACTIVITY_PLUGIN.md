@@ -67,7 +67,7 @@ public abstract class BusinessBaseActivity extends Activity { /* ... */ }
 明确声明的插件私有闭包。普通 compileOnly 引用
 不会复制进 payload；插件 ClassLoader 查找不到时会自动交给宿主 ClassLoader。仅宿主
 BaseActivity、AppCompat/FragmentActivity/ComponentActivity 仍会在 Activity 继承闭包
-无法闭合时构建失败。遗漏入口注解、单个 `windowProfile + launchMode` 超过 8 个、未知组件或不安全
+无法闭合时构建失败。遗漏入口注解、`singleTask`/`singleInstance` 在单个 `windowProfile` 下超过 8 个、未知组件或不安全
 final API 同样 fail closed。
 
 final API 与 ContentResolver 的改写同时覆盖方法引用：`invokedynamic`（LambdaMetafactory，包括 Kotlin 函数引用）
@@ -146,9 +146,18 @@ Profile，各有“默认”和“声明 configChanges”两组，每组包含�
 出现未声明的变化时调用 `recreate()`，与原生对未声明变化的处理一致（隐藏的窗口/资源位不参与判断）。
 只提供 API 26 起可用的标志，避免较低 compileSdk 的宿主无法合并 Manifest；更新的配置项仍由系统重建。
 
-slot 对 `pluginId/activityClass` 稳定分配。容量是全进程每个 `Profile + launchMode` 8 个，不是每插件各
-8 个；同一组合下第 9 个
-不同目标会明确失败。`standard` 的同一代理 class 仍可由 Android 建立多个实例；其他三种模式依靠不同代理
+slot 对 `pluginId/activityClass` 稳定分配，全进程每个 `Profile + launchMode` 共 8 个，由所有插件共用。
+宿主发版时无法预知后续会下发多少页面，因此池满是正常状态，不会让启动失败：
+
+- 先回收最久未使用、且本进程没有存活容器的 slot；
+- `standard`/`singleTop` 的 slot 全部有存活容器时共享最久未使用的那个（每个实例按自身 Intent 决定承载哪个
+  页面，投错的 `onNewIntent` 会被重定向），所以这两种模式的页面数量没有上限。
+  共享期间，按组件匹配的 `FLAG_ACTIVITY_CLEAR_TOP` 可能清到同 slot 的其他页面，被回收 slot 的 `singleTop` 页面也可能
+  新建实例而不是复用；依赖这些语义的页面应控制同时存活的数量；
+- `singleTask`/`singleInstance` 不抢占存活容器：8 个都有存活实例时，新页面改用 `standard` 容器打开并上报
+  `CONTAINER_POOL_EXHAUSTED`（失去单实例语义，但页面可用）。单个插件声明超过 8 个仍在构建期报错。
+
+`standard` 的同一代理 class 仍可由 Android 建立多个实例；其他三种模式依靠不同代理
 class 隔离系统 task 语义。当前不支持热卸载，升级必须进入新进程。
 
 进程死亡与容器复用：
@@ -220,7 +229,7 @@ fixture 的 `InternalBack` 是参考实现。
   API 构建失败；
 - 插件 Activity 重写了不在 `callback`/`delegate` 中的 Activity 方法：构建失败，因为该重写永远不会被调用；
 - helper 中静态类型为 `android.app.Activity` 的调用无法在编译期区分插件与宿主 Activity：`redirect` 项照常
-  改写，其他表外 API 改为运行期检查，接收者是插件 delegate 时抛出 `UnsupportedOperationException`，
+  改写，其他表外 API 改为运行期检查，接收者是插件 delegate 时上报 `UNSUPPORTED_ACTIVITY_API` 并改在宿主容器上执行，
   宿主 Activity 和 `getContainerActivity()` 不受影响；
 - 确实需要在宿主容器上执行的表外 API，显式写 `getContainerActivity().xxx(...)`。
 
@@ -306,7 +315,7 @@ Play 的 Device and Network Abuse 政策通常禁止应用从 Google Play 之外
   非 Activity 标注根和未标注外部基类拒绝、基类 final API bridge、
   direct Activity 与 lifecycle super call、跨 helper final API callsite、annotation/launchMode、direct registry、
   deterministic JAR、遗漏 annotation、无法桥接的 final API 和 8-slot 上限 fail-closed；
-- runtime 单测：两种 Profile × 四种 mode 独立分配、同 key 稳定、全进程每个组合 8 个、uninstall 回收；
+- runtime 单测：两种 Profile × 四种 mode 独立分配、同 key 稳定、池满时 LRU 回收/共享/降级、uninstall 回收；
 - loader 自测：descriptor round-trip、RSA 验签、metadata 篡改拒绝；
 - fixture：两个物理 DEX JAR、两个 ClassLoader、两个 registry、Layout/资源/图片页和四大组件页、128 个 Manifest Activity 容器；
 - ADB 导航测试：宿主/同插件/跨插件/宿主回跳、plugin Activity Result、四种 launchMode/new-intent；Layout 页

@@ -37,7 +37,7 @@ final class LayoutSourceGenerator {
             out.open("public static View " + javaName(item.getKey())
                     + "(Context context, ViewGroup parent)");
             LayoutEmitter emitter = new LayoutEmitter(out, model, pluginMode);
-            String root = emitter.emitRoot(item.getValue(), "parent");
+            String root = emitter.emitRoot(item.getValue(), "parent", item.getKey());
             out.line("return " + root + ";");
             out.close();
         }

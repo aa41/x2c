@@ -8,6 +8,21 @@ import static org.junit.Assert.fail;
 import org.junit.Test;
 
 public final class PluginRoutesTest {
+    @Test public void pathSyntaxAndHugeInputNeverOverflowTheStack() {
+        StringBuilder huge = new StringBuilder();
+        for (int index = 0; index < 50000; index++) huge.append("/a");
+        org.junit.Assert.assertEquals(huge.toString(), PluginRoutes.normalizePath(huge.toString()));
+        org.junit.Assert.assertEquals("/a-b_1/C", PluginRoutes.normalizePath("/a-b_1/C/"));
+        for (String invalid : new String[] {"a", "//a", "/a//b", "/a b", "/a.b", "//", "/\u4e2d"}) {
+            try {
+                PluginRoutes.normalizePath(invalid);
+            } catch (IllegalArgumentException expected) {
+                continue;
+            }
+            org.junit.Assert.fail("Accepted " + invalid);
+        }
+    }
+
     @Test public void normalizesPaths() {
         assertEquals("", PluginRoutes.normalizePath(null));
         assertEquals("", PluginRoutes.normalizePath(""));

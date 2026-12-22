@@ -3,6 +3,7 @@ package dev.x2c.plugin.runtime;
 import android.app.ActivityManager;
 import android.content.Context;
 import android.content.SharedPreferences;
+import dev.x2c.runtime.X2cEvent;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,7 +21,33 @@ final class PluginSlotPreferences implements PluginSlotAllocator.SlotStore {
         this.context = application == null ? context : application;
     }
 
+    /** Persistence only protects dormant tasks; losing it must not fail a page launch. */
     @Override public Map<String, String> load() {
+        try {
+            return read();
+        } catch (RuntimeException unavailable) {
+            // For example credential-encrypted storage before the first unlock.
+            report("load", unavailable);
+            return new HashMap<String, String>();
+        }
+    }
+
+    @Override public void save(Map<String, String> assignments) {
+        try {
+            write(assignments);
+        } catch (RuntimeException unavailable) {
+            report("save", unavailable);
+        }
+    }
+
+    private static void report(String step, RuntimeException error) {
+        RuntimeReports.contained("x2c.plugin.container.slots",
+                X2cEvent.ErrorCodes.INTERNAL_ERROR, null,
+                new IllegalStateException("Cannot " + step + " Activity slot ownership", error),
+                PluginSlotPreferences.class);
+    }
+
+    private Map<String, String> read() {
         SharedPreferences preferences = preferences();
         if (!hasAppTasks()) {
             // Without any task no container instance can be restored; stale ownership would only
@@ -37,7 +64,7 @@ final class PluginSlotPreferences implements PluginSlotAllocator.SlotStore {
         return result;
     }
 
-    @Override public void save(Map<String, String> assignments) {
+    private void write(Map<String, String> assignments) {
         SharedPreferences.Editor editor = preferences().edit().clear();
         for (Map.Entry<String, String> entry : assignments.entrySet()) {
             editor.putString(entry.getKey(), entry.getValue());

@@ -121,7 +121,7 @@ Styles can be registered directly when their resolved structure matches the decl
   on the host container (predictive back dispatcher, permission rationale, IntentSender results,
   show-when-locked, transitions, ...), and explicit denials. Anything outside the table fails the
   build; see plugin-mode.md "Activity API rules".
-- Service: started and bound service flow plus foreground/self-stop bridges; 8 process-wide slots.
+- Service: started and bound service flow plus foreground/self-stop bridges; 8 Services in use at once, process-wide.
 - BroadcastReceiver: explicit normal/ordered routing, result state, abort state, and `goAsync`.
 - ContentProvider: virtual authority with supported CRUD, call, batch, observer, and file routes;
   caller-identity and ProviderClient APIs outside the protocol fail closed.

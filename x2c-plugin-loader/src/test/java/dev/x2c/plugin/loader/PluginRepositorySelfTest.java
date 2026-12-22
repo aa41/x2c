@@ -107,6 +107,57 @@ public final class PluginRepositorySelfTest {
         rejectsNativePayloadsThisProcessCannotLoad(new File(root, "native-rejected"));
     }
 
+    @Test public void corruptRecordsFailClosedWithoutThrowing() throws Exception {
+        corruptRecordsFailClosedWithoutThrowing(new File(root, "corrupt"));
+    }
+
+    @Test public void throwingHostDownloaderFailsTheSpecOnly() throws Exception {
+        throwingHostDownloaderFailsTheSpecOnly(new File(root, "downloader"));
+    }
+
+    private static void corruptRecordsFailClosedWithoutThrowing(File root) throws Exception {
+        require(root.mkdirs(), "Setup");
+        File versions = new File(root, "versions.properties");
+        PluginSpec spec = spec(60, payload(60), "ok", null);
+
+        // A non-numeric record must never read as "nothing accepted yet".
+        Files.write(versions.toPath(), (PLUGIN + ".versionCode=garbage\n").getBytes("UTF-8"));
+        EVENTS.clear();
+        expectOutcome(repository(root, config()).applyConfig(Collections.singletonList(spec)),
+                "INSTALL_IO");
+        expectCode("INSTALL_IO", () -> repository(root, config()).store().acceptedVersion(PLUGIN));
+
+        // A malformed unicode escape makes Properties.load throw IllegalArgumentException.
+        Files.write(versions.toPath(), "broken=\\uZZZZ\n".getBytes("UTF-8"));
+        EVENTS.clear();
+        expectOutcome(repository(root, config()).applyConfig(Collections.singletonList(spec)),
+                "INSTALL_IO");
+
+        // The timeout fallback fails closed on an unreadable host version instead of throwing.
+        Files.write(new File(root, "confirmed.properties").toPath(),
+                ("hostVersionCode=abc\nplugins=" + PLUGIN + "\n").getBytes("UTF-8"));
+        EVENTS.clear();
+        require(repository(root, config()).applyTimeoutFallback().isEmpty(),
+                "A corrupt confirmed record must activate nothing");
+        X2cEvent invalid = event("x2c.plugin.fallback", X2cEvent.Status.FAILURE);
+        require(invalid != null && "CONFIG_INVALID".equals(invalid.errorCode),
+                "A corrupt confirmed record must be reported");
+
+        require(versions.delete(), "Cleanup");
+        require(repository(root, config()).applyConfig(Collections.singletonList(spec))
+                .isReady(PLUGIN), "A repaired store recovers");
+    }
+
+    private static void throwingHostDownloaderFailsTheSpecOnly(File root) throws Exception {
+        PluginRepository repository = repository(root, baseConfig().maxAttempts(1)
+                .downloader(request -> { throw new IllegalArgumentException("bad url"); })
+                .build());
+        EVENTS.clear();
+        expectOutcome(repository.applyConfig(Collections.singletonList(spec(61, payload(61), "ok",
+                null))), "DOWNLOAD_IO");
+        require(repository.isConfigured(), "A failed spec still completes the configuration");
+    }
+
     private static void extractsNativeLibrariesForProcessAbi(File root) throws Exception {
         EVENTS.clear();
         byte[] probe = payload(51);

@@ -28,32 +28,57 @@ public final class PluginHostConfig {
                 && activityThemes.equals(other.activityThemes);
     }
 
-    /** Builder used during host Application initialization; the built configuration is immutable. */
+    /**
+     * Builder used during host Application initialization; the built configuration is immutable. An
+     * invalid or duplicate entry is reported through {@link X2cSafety} and skipped.
+     */
     public static final class Builder {
         private ThemeReference defaultActivityTheme;
         private final Map<String, ThemeReference> activityThemes =
                 new LinkedHashMap<String, ThemeReference>();
 
         public Builder defaultActivityTheme(int styleResId) {
-            return setDefault(ThemeReference.forId(styleResId));
+            try {
+                return setDefault(ThemeReference.forId(styleResId));
+            } catch (RuntimeException invalid) {
+                return rejected("defaultActivityTheme", invalid);
+            }
         }
 
         /** Resolves a style entry from the host package once during {@link X2C#init}. */
         public Builder defaultActivityTheme(String hostStyleResourceName) {
-            return setDefault(ThemeReference.forName(hostStyleResourceName));
+            try {
+                return setDefault(ThemeReference.forName(hostStyleResourceName));
+            } catch (RuntimeException invalid) {
+                return rejected("defaultActivityTheme", invalid);
+            }
         }
 
         public Builder activityTheme(String themeKey, int styleResId) {
-            return putTheme(themeKey, ThemeReference.forId(styleResId));
+            try {
+                return putTheme(themeKey, ThemeReference.forId(styleResId));
+            } catch (RuntimeException invalid) {
+                return rejected("activityTheme", invalid);
+            }
         }
 
         /** Resolves a style entry from the host package once during {@link X2C#init}. */
         public Builder activityTheme(String themeKey, String hostStyleResourceName) {
-            return putTheme(themeKey, ThemeReference.forName(hostStyleResourceName));
+            try {
+                return putTheme(themeKey, ThemeReference.forName(hostStyleResourceName));
+            } catch (RuntimeException invalid) {
+                return rejected("activityTheme", invalid);
+            }
         }
 
         public PluginHostConfig build() {
             return new PluginHostConfig(defaultActivityTheme, activityThemes);
+        }
+
+        /** Only plugins that need the rejected theme fail to load; the host still starts. */
+        private Builder rejected(String method, RuntimeException invalid) {
+            X2cSafety.misuse("PluginHostConfig.Builder." + method, invalid);
+            return this;
         }
 
         private Builder setDefault(ThemeReference reference) {
@@ -66,9 +91,10 @@ public final class PluginHostConfig {
 
         private Builder putTheme(String themeKey, ThemeReference reference) {
             String key = requireThemeKey(themeKey);
-            if (activityThemes.put(key, reference) != null) {
+            if (activityThemes.containsKey(key)) {
                 throw new IllegalArgumentException("Duplicate plugin Activity themeKey: " + key);
             }
+            activityThemes.put(key, reference);
             return this;
         }
     }

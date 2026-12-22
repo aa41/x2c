@@ -98,7 +98,7 @@ codegen.jar
 | normal AAR 本地位图 | 支持宿主 Resources | 不要求 lock、不生成 CDN helper，位图保留在 AAR 并使用最终 drawable ID |
 | locale/night/density 等 qualifier | 拒绝 | 需要复现 Android best-match 与 configuration change |
 | View `style=` / `textAppearance` | 支持 | 构建期展开插件 style 链（仅 `android:` 属性、插件内父样式），优先级与 Android 一致 |
-| `?android:attr/` 系统主题属性 | 支持 | 运行时由宿主 runtime 按 Context 主题解析，未定义即失败 |
+| `?android:attr/` 系统主题属性 | 支持 | 运行时由宿主 runtime 按 Context 主题解析，未定义时用系统浅色主题并上报 |
 | 插件自带 Activity theme/styleable/自定义 `?attr`/Material | 拒绝 | 依赖 `Resources.Theme`/`TypedArray`/默认 style 语义；Activity 仅支持通过 `themeKey` 选择宿主预埋真实 style |
 | ripple | 支持 | 公开 `RippleDrawable(color, content, mask)` 构造；颜色可为 `?android:attr/` |
 | vector/nine-patch/animated drawable | 拒绝 | 仍需 path/state animation 专用编译器或九宫格 chunk 协议；可用宿主资源替代 |

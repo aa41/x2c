@@ -2,8 +2,8 @@ package dev.x2c.plugin.runtime;
 
 import dev.x2c.plugin.api.PluginLaunchMode;
 import java.util.EnumMap;
-import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -20,8 +20,18 @@ import java.util.TreeMap;
  *       without being recreated, so their assignments are persisted through {@link SlotStore}
  *       and {@link #release released} only when the instance really finishes.</li>
  * </ul>
+ *
+ * <p>The pool is shared by every plugin, and the number of delivered pages is not known when the host
+ * ships, so a full pool is a normal state rather than an error. {@link #allocate} then reclaims the
+ * least recently used slot that has no live container. standard/singleTop containers may also share
+ * a live slot, because each instance resolves its plugin Activity from its own Intent and a
+ * misrouted {@code onNewIntent} is redirected. A live singleTask/singleInstance slot is never taken
+ * over; {@link #NO_SLOT} asks the caller to degrade the launch instead.</p>
  */
 final class PluginSlotAllocator {
+    /** Every slot of a singleTask/singleInstance pool backs a live container. */
+    static final int NO_SLOT = -1;
+
     /** Persistence boundary for assignments that must survive process death. */
     interface SlotStore {
         /** Returns persisted {@link #encodeSlot slot keys} mapped to {@code pluginId/class}. */
@@ -36,6 +46,8 @@ final class PluginSlotAllocator {
             EnumMap<PluginLaunchMode, Map<String, Integer>>> slots =
             new EnumMap<ContainerFamily,
                     EnumMap<PluginLaunchMode, Map<String, Integer>>>(ContainerFamily.class);
+    /** Live container instances per {@link #encodeSlot slot} in this process. */
+    private final Map<String, Integer> live = new java.util.HashMap<String, Integer>();
     private SlotStore store;
 
     PluginSlotAllocator(int capacity) {
@@ -45,7 +57,8 @@ final class PluginSlotAllocator {
             EnumMap<PluginLaunchMode, Map<String, Integer>> profileSlots =
                     new EnumMap<PluginLaunchMode, Map<String, Integer>>(PluginLaunchMode.class);
             for (PluginLaunchMode mode : PluginLaunchMode.values()) {
-                profileSlots.put(mode, new HashMap<String, Integer>());
+                // Access order: iteration starts at the least recently launched or claimed key.
+                profileSlots.put(mode, new LinkedHashMap<String, Integer>(16, 0.75f, true));
             }
             slots.put(profile, profileSlots);
         }
@@ -69,6 +82,7 @@ final class PluginSlotAllocator {
         return store != null;
     }
 
+    /** Returns the slot for this plugin Activity, or {@link #NO_SLOT}. */
     synchronized int allocate(
             String pluginId,
             String activityClass,
@@ -79,16 +93,40 @@ final class PluginSlotAllocator {
         String key = key(pluginId, activityClass);
         Integer existing = modeSlots.get(key);
         if (existing != null) return existing.intValue();
-        if (modeSlots.size() >= capacity) {
-            throw new IllegalStateException(
-                    "No free " + profile + ' ' + mode
-                            + " plugin Activity container; configured capacity is " + capacity);
-        }
         int free = 0;
-        while (modeSlots.containsValue(Integer.valueOf(free))) free++;
+        while (free < capacity && modeSlots.containsValue(Integer.valueOf(free))) free++;
+        if (free == capacity) {
+            free = reclaimable(profile, mode, modeSlots);
+            if (free == NO_SLOT) return NO_SLOT;
+            evictSlot(modeSlots, free);
+        }
         modeSlots.put(key, Integer.valueOf(free));
         if (isPersisted(mode)) persist();
         return free;
+    }
+
+    private int reclaimable(
+            ContainerFamily profile, PluginLaunchMode mode, Map<String, Integer> modeSlots) {
+        for (Integer slot : modeSlots.values()) {
+            if (!live.containsKey(encodeSlot(profile, mode, slot.intValue()))) return slot;
+        }
+        return isPersisted(mode) ? NO_SLOT : modeSlots.values().iterator().next().intValue();
+    }
+
+    /** Counts a container instance created in this process. */
+    synchronized void containerCreated(ContainerFamily profile, PluginLaunchMode mode, int slot) {
+        String key = encodeSlot(profile, mode, slot);
+        Integer count = live.get(key);
+        live.put(key, Integer.valueOf(count == null ? 1 : count.intValue() + 1));
+    }
+
+    /** Balances {@link #containerCreated}. */
+    synchronized void containerDestroyed(ContainerFamily profile, PluginLaunchMode mode, int slot) {
+        String key = encodeSlot(profile, mode, slot);
+        Integer count = live.get(key);
+        if (count == null) return;
+        if (count.intValue() <= 1) live.remove(key);
+        else live.put(key, Integer.valueOf(count.intValue() - 1));
     }
 
     /**

@@ -657,7 +657,7 @@ final class LayoutResourceParser {
         resolveBitmapDrawable(file, value.value, model);
         break;
       default:
-        throw new AssertionError(value.spec.type());
+        throw new IllegalStateException("Unhandled X2C compiler case: " + value.spec.type());
     }
   }
 

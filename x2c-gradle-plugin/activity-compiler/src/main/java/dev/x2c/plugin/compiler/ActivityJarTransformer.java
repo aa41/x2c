@@ -136,7 +136,7 @@ public final class ActivityJarTransformer {
                     providers.add(new TransformedComponent(model.name, model.authority));
                     break;
                 default:
-                    throw new AssertionError(model.kind);
+                    throw new IllegalStateException("Unhandled X2C compiler case: " + model.kind);
             }
         }
 
@@ -388,9 +388,17 @@ public final class ActivityJarTransformer {
         return parent != null && isSubclass(parent, kind, models, visited);
     }
 
+    /**
+     * The runtime shares standard/singleTop containers between Activities, but every simultaneously
+     * live singleTask/singleInstance Activity needs one of its own.
+     */
     private static void validateContainerCapacity(List<TransformedActivity> activities) {
         Map<String, Integer> counts = new TreeMap<String, Integer>();
         for (TransformedActivity activity : activities) {
+            if (!activity.launchMode.equals("SINGLE_TASK")
+                    && !activity.launchMode.equals("SINGLE_INSTANCE")) {
+                continue;
+            }
             String profileAndMode = activity.containerFamily() + ':' + activity.launchMode;
             Integer previous = counts.get(profileAndMode);
             int count = previous == null ? 1 : previous.intValue() + 1;

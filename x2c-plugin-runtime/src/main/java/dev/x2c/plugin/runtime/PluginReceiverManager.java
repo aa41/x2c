@@ -48,8 +48,8 @@ public final class PluginReceiverManager {
             String receiverClassName,
             Intent pluginIntent,
             String receiverPermission) {
-        Objects.requireNonNull(context, "context");
-        Intent routed = containerIntent(context, pluginId, receiverClassName, pluginIntent);
+        Intent routed = routedOrNull(context, pluginId, receiverClassName, pluginIntent);
+        if (routed == null) return;
         if (receiverPermission == null) context.sendBroadcast(routed);
         else context.sendBroadcast(routed, receiverPermission);
     }
@@ -64,36 +64,79 @@ public final class PluginReceiverManager {
             int initialCode,
             String initialData,
             Bundle initialExtras) {
-        Objects.requireNonNull(context, "context");
+        sendOrderedBroadcast(context, pluginId, receiverClassName, pluginIntent,
+                receiverPermission, resultReceiver, null, initialCode, initialData,
+                initialExtras);
+    }
+
+    /** {@code scheduler} only selects the thread of {@code resultReceiver}, as in Context. */
+    public static void sendOrderedBroadcast(
+            Context context,
+            String pluginId,
+            String receiverClassName,
+            Intent pluginIntent,
+            String receiverPermission,
+            BroadcastReceiver resultReceiver,
+            android.os.Handler scheduler,
+            int initialCode,
+            String initialData,
+            Bundle initialExtras) {
+        Intent routed = routedOrNull(context, pluginId, receiverClassName, pluginIntent);
+        if (routed == null) return;
         context.sendOrderedBroadcast(
-                containerIntent(context, pluginId, receiverClassName, pluginIntent),
+                routed,
                 receiverPermission,
                 resultReceiver,
-                null,
+                scheduler,
                 initialCode,
                 initialData,
                 initialExtras);
     }
 
+    /**
+     * Delivers a routed broadcast. A broadcast queued before process death can arrive before the
+     * plugin is loaded, or after an upgrade removed the Receiver; such a broadcast is dropped and
+     * reported as {@code COMPONENT_UNAVAILABLE} instead of crashing the host.
+     */
     static void dispatch(BroadcastReceiver container, Context context, Intent routedIntent) {
-        String pluginId = required(routedIntent, EXTRA_PLUGIN_ID);
-        String target = required(routedIntent, EXTRA_TARGET_RECEIVER);
-        PluginComponentRegistry registry = registry(pluginId);
-        if (!registry.containsReceiver(target)) {
-            throw new SecurityException("Unknown routed plugin Receiver: " + target);
+        String pluginId = null;
+        PluginReceiver receiver;
+        Intent pluginIntent;
+        try {
+            pluginId = required(routedIntent, EXTRA_PLUGIN_ID);
+            String target = required(routedIntent, EXTRA_TARGET_RECEIVER);
+            PluginComponentRegistry registry = registry(pluginId);
+            if (!registry.containsReceiver(target)) {
+                throw new SecurityException("Unknown routed plugin Receiver: " + target);
+            }
+            BroadcastReceiver raw = registry.createReceiver(target);
+            if (!(raw instanceof PluginReceiver)) {
+                throw new IllegalStateException("Receiver was not transformed to PluginReceiver: "
+                        + (raw == null ? "null" : raw.getClass().getName()));
+            }
+            receiver = (PluginReceiver) raw;
+            receiver.attachPlugin(container, pluginId, target);
+            pluginIntent = routedIntent.getParcelableExtra(EXTRA_PLUGIN_INTENT);
+            if (pluginIntent == null) pluginIntent = new Intent();
+            pluginIntent.setExtrasClassLoader(raw.getClass().getClassLoader());
+        } catch (RuntimeException | LinkageError unavailable) {
+            RuntimeReports.componentUnavailable("receiver", container, pluginId, unavailable);
+            return;
         }
-        BroadcastReceiver raw = registry.createReceiver(target);
-        if (!(raw instanceof PluginReceiver)) {
-            throw new IllegalStateException(
-                    "Receiver was not transformed to PluginReceiver: " + raw.getClass().getName());
+        receiver.performReceive(new PluginContext(
+                context, pluginId, receiver.getClass().getClassLoader()), pluginIntent);
+    }
+
+    /** Null (reported) when no such Receiver is installed; Android also drops such broadcasts. */
+    private static Intent routedOrNull(
+            Context context, String pluginId, String target, Intent pluginIntent) {
+        try {
+            Objects.requireNonNull(context, "context");
+            return containerIntent(context, pluginId, target, pluginIntent);
+        } catch (RuntimeException unavailable) {
+            RuntimeReports.componentUnavailable("receiver", context, pluginId, unavailable);
+            return null;
         }
-        PluginReceiver receiver = (PluginReceiver) raw;
-        receiver.attachPlugin(container, pluginId, target);
-        Intent pluginIntent = routedIntent.getParcelableExtra(EXTRA_PLUGIN_INTENT);
-        if (pluginIntent == null) pluginIntent = new Intent();
-        pluginIntent.setExtrasClassLoader(raw.getClass().getClassLoader());
-        receiver.performReceive(
-                new PluginContext(context, pluginId, raw.getClass().getClassLoader()), pluginIntent);
     }
 
     private static Intent containerIntent(
@@ -121,7 +164,12 @@ public final class PluginReceiverManager {
     static String targetForPlugin(String pluginId, Intent intent) {
         if (intent == null || intent.getComponent() == null) return null;
         String target = intent.getComponent().getClassName();
-        return registry(pluginId).containsReceiver(target) ? target : null;
+        PluginComponentRegistry registry;
+        synchronized (LOCK) {
+            registry = PLUGINS.get(pluginId);
+        }
+        // Null for a plugin whose installation failed but whose threads still hold its Context.
+        return registry != null && registry.containsReceiver(target) ? target : null;
     }
 
     private static String required(Intent intent, String name) {

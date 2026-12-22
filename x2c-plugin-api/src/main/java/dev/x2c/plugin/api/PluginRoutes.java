@@ -27,11 +27,32 @@ public final class PluginRoutes {
         String value = path.trim();
         if (value.isEmpty() || value.equals("/")) return "";
         if (value.endsWith("/")) value = value.substring(0, value.length() - 1);
-        if (!value.matches("(/[A-Za-z0-9_-]+)+")) {
+        if (!isPath(value)) {
             throw new IllegalArgumentException("Invalid route path: " + path
                     + " (expected /segment[/segment...], segments [A-Za-z0-9_-])");
         }
         return value;
+    }
+
+    /**
+     * {@code (/[A-Za-z0-9_-]+)+} without a regular expression: route URIs may come from deep links,
+     * and java.util.regex overflows the stack on a repeated group over a very long input.
+     */
+    private static boolean isPath(String value) {
+        boolean segmentOpen = false;
+        for (int index = 0; index < value.length(); index++) {
+            char c = value.charAt(index);
+            if (c == '/') {
+                if (index > 0 && !segmentOpen) return false;
+                segmentOpen = false;
+            } else if (index > 0 && (c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'
+                    || c >= '0' && c <= '9' || c == '_' || c == '-')) {
+                segmentOpen = true;
+            } else {
+                return false;
+            }
+        }
+        return segmentOpen;
     }
 
     /** Parses {@code x2c://target/path?query}. */

@@ -42,10 +42,6 @@ public final class PluginSlotAllocatorTest {
         allocationIsStableAndProfilesAndLaunchModesAreIndependentScenario();
     }
 
-    @Test public void capacityIsEightPerModeAcrossTheProcess() {
-        capacityIsEightPerModeAcrossTheProcessScenario();
-    }
-
     @Test public void uninstallReleasesOnlyThatPluginsSlots() {
         uninstallReleasesOnlyThatPluginsSlotsScenario();
     }
@@ -84,29 +80,53 @@ public final class PluginSlotAllocatorTest {
                 "one", "A", ContainerFamily.TRANSLUCENT, PluginLaunchMode.STANDARD));
     }
 
-    private static void capacityIsEightPerModeAcrossTheProcessScenario() {
+    private static PluginSlotAllocator full(PluginLaunchMode mode, boolean live) {
         PluginSlotAllocator allocator = new PluginSlotAllocator(8);
         for (int index = 0; index < 8; index++) {
-            assertEquals(index, allocator.allocate(
-                    "plugin-" + index,
-                    "Activity",
-                    ContainerFamily.TRANSLUCENT,
-                    PluginLaunchMode.SINGLE_TASK));
+            assertEquals(index, allocator.allocate("p" + index, "A", OPAQUE, mode));
+            if (live) allocator.containerCreated(OPAQUE, mode, index);
         }
-        IllegalStateException error;
-        try {
-            allocator.allocate(
-                    "overflow",
-                    "Activity",
-                    ContainerFamily.TRANSLUCENT,
-                    PluginLaunchMode.SINGLE_TASK);
-            throw new AssertionError("Expected capacity failure");
-        } catch (IllegalStateException expected) {
-            error = expected;
+        return allocator;
+    }
+
+    @Test public void fullPoolReclaimsTheLeastRecentlyUsedIdleSlot() {
+        for (PluginLaunchMode mode : PluginLaunchMode.values()) {
+            PluginSlotAllocator allocator = full(mode, false);
+            allocator.containerCreated(OPAQUE, mode, 0);
+            allocator.allocate("p1", "A", OPAQUE, mode); // p1 becomes the most recent.
+            assertEquals(2, allocator.allocate("extra", "A", OPAQUE, mode));
+            assertEquals("p0/A", allocator.owner(OPAQUE, mode, 0));
+            assertEquals("p1/A", allocator.owner(OPAQUE, mode, 1));
+            assertEquals("extra/A", allocator.owner(OPAQUE, mode, 2));
         }
-        assertEquals(
-                "No free TRANSLUCENT SINGLE_TASK plugin Activity container; configured capacity is 8",
-                error.getMessage());
+    }
+
+    @Test public void liveStandardAndSingleTopSlotsAreShared() {
+        for (PluginLaunchMode mode : new PluginLaunchMode[] {
+                PluginLaunchMode.STANDARD, PluginLaunchMode.SINGLE_TOP}) {
+            PluginSlotAllocator allocator = full(mode, true);
+            assertEquals(0, allocator.allocate("extra", "A", OPAQUE, mode));
+            // Redirect after a misrouted onNewIntent: the hosted Activity pins its slot, and the
+            // relaunch must resolve to another container or it would loop.
+            allocator.claim("p0", "A", OPAQUE, mode, 0);
+            assertEquals(1, allocator.allocate("extra", "A", OPAQUE, mode));
+        }
+    }
+
+    @Test public void liveSingleInstanceSlotsAreNeverTakenOver() {
+        for (PluginLaunchMode mode : new PluginLaunchMode[] {
+                PluginLaunchMode.SINGLE_TASK, PluginLaunchMode.SINGLE_INSTANCE}) {
+            PluginSlotAllocator allocator = full(mode, true);
+            assertEquals(PluginSlotAllocator.NO_SLOT,
+                    allocator.allocate("extra", "A", OPAQUE, mode));
+            assertEquals(3, allocator.allocate("p3", "A", OPAQUE, mode));
+            allocator.containerCreated(OPAQUE, mode, 5);
+            allocator.containerDestroyed(OPAQUE, mode, 5);
+            assertEquals(PluginSlotAllocator.NO_SLOT,
+                    allocator.allocate("extra", "A", OPAQUE, mode));
+            allocator.containerDestroyed(OPAQUE, mode, 5);
+            assertEquals(5, allocator.allocate("extra", "A", OPAQUE, mode));
+        }
     }
 
     private static void uninstallReleasesOnlyThatPluginsSlotsScenario() {

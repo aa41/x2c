@@ -11,8 +11,8 @@ public final class PluginHostConfigTest {
         equivalentConfigurationsHaveValueSemanticsScenario();
     }
 
-    @Test public void invalidAndDuplicateContractsFailClosed() throws Exception {
-        invalidAndDuplicateContractsFailClosedScenario();
+    @Test public void invalidAndDuplicateEntriesAreReportedAndSkipped() throws Exception {
+        invalidAndDuplicateEntriesAreReportedAndSkippedScenario();
     }
 
     private static void equivalentConfigurationsHaveValueSemanticsScenario() {
@@ -57,41 +57,37 @@ public final class PluginHostConfigTest {
         }
     }
 
-    private static void invalidAndDuplicateContractsFailClosedScenario() {
-        expectFailure(() -> PluginHostConfig.builder().defaultActivityTheme(0), "must not be 0");
-        expectFailure(
-                () -> PluginHostConfig.builder().activityTheme("bad key", 1),
-                "themeKey must contain");
-        expectFailure(
-                () -> PluginHostConfig.builder().activityTheme(
-                        "valid.key", "other.package:style/Theme"),
-                "local style entry");
-        expectFailure(
-                () -> PluginHostConfig.builder().activityTheme("valid.key", "@HostTheme"),
-                "local style entry");
-        expectFailure(
-                () -> PluginHostConfig.builder()
-                        .activityTheme("same.key", 1)
-                        .activityTheme("same.key", 2),
-                "Duplicate");
-        expectFailure(
-                () -> PluginHostConfig.builder()
-                        .defaultActivityTheme(1)
-                        .defaultActivityTheme(2),
-                "already configured");
-    }
-
-    private static void expectFailure(Runnable action, String messagePart) {
-        try {
-            action.run();
-            throw new AssertionError("Expected failure containing: " + messagePart);
-        } catch (IllegalArgumentException | IllegalStateException expected) {
-            if (!expected.getMessage().contains(messagePart)) {
-                throw new AssertionError(
-                        "Expected message containing '" + messagePart + "' but was '"
-                                + expected.getMessage() + "'");
+    private static void invalidAndDuplicateEntriesAreReportedAndSkippedScenario() {
+        final java.util.List<String> problems = new java.util.ArrayList<String>();
+        X2cMonitor.Listener listener = new X2cMonitor.Listener() {
+            @Override public void onEvent(X2cEvent event) {
+                if (X2cEvent.ErrorCodes.API_MISUSE.equals(event.errorCode)) {
+                    problems.add(event.error.getMessage());
+                }
             }
+        };
+        X2cMonitor.addListener(listener);
+        PluginHostConfig config;
+        try {
+            config = PluginHostConfig.builder()
+                    .defaultActivityTheme(0)
+                    .defaultActivityTheme((String) null)
+                    .defaultActivityTheme(1)
+                    .defaultActivityTheme(2)
+                    .activityTheme("bad key", 1)
+                    .activityTheme(null, 1)
+                    .activityTheme("valid.key", "other.package:style/Theme")
+                    .activityTheme("valid.key", "@HostTheme")
+                    .activityTheme("same.key", 1)
+                    .activityTheme("same.key", 2)
+                    .build();
+        } finally {
+            X2cMonitor.removeListener(listener);
         }
+        assertEquals(1, config.defaultActivityTheme.resourceId);
+        assertEquals(1, config.activityThemes.size());
+        assertEquals(1, config.activityThemes.get("same.key").resourceId);
+        assertEquals(8, problems.size());
     }
 
     private static void assertEquals(int expected, int actual) {

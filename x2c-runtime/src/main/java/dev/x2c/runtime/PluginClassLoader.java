@@ -52,6 +52,8 @@ public final class PluginClassLoader extends DexClassLoader {
                 || name.startsWith("javax.")
                 || name.startsWith("android.")
                 || name.startsWith("dalvik.")
+                || name.startsWith("org.json.")
+                || name.startsWith("org.xmlpull.")
                 || name.startsWith("org.xml.")
                 || name.startsWith("org.w3c.")
                 || name.startsWith("dev.x2c.runtime.")

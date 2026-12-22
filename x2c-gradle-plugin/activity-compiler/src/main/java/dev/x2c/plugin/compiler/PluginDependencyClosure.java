@@ -406,7 +406,7 @@ final class PluginDependencyClosure {
             }
             return output.toString();
         } catch (NoSuchAlgorithmException impossible) {
-            throw new AssertionError(impossible);
+            throw new IllegalStateException("SHA-256 is unavailable", impossible);
         }
     }
 

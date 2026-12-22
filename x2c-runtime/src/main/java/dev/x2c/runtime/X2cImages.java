@@ -27,7 +27,11 @@ public final class X2cImages {
     private X2cImages() {}
 
     public static void setLoader(ImageLoader value) {
-        loader = Objects.requireNonNull(value, "loader");
+        if (value == null) {
+            X2cSafety.misuse("X2cImages.setLoader", "loader is null; the previous one is kept");
+            return;
+        }
+        loader = value;
     }
 
     public static void register(ImageAsset asset) {
@@ -37,7 +41,25 @@ public final class X2cImages {
         }
     }
 
+    /** Metadata of a registered image; an unknown name throws, see {@link X2cSafety}. */
     public static ImageAsset get(String moduleName, String name) {
+        if (moduleName == null || name == null) {
+            X2cSafety.misuse("X2cImages.get", "moduleName or name is null");
+            return unknown(moduleName, name);
+        }
+        try {
+            return find(moduleName, name);
+        } catch (RuntimeException unknown) {
+            throw X2cSafety.missingResource(moduleName, "drawable", name, unknown);
+        }
+    }
+
+    /** Only identifies the requested image in a failure callback or on an unbound handle. */
+    static ImageAsset unknown(String moduleName, String name) {
+        return new ImageAsset(String.valueOf(moduleName), String.valueOf(name), "", "", "", 0L);
+    }
+
+    private static ImageAsset find(String moduleName, String name) {
         ImageAsset asset;
         synchronized (LOCK) {
             asset = ASSETS.get(key(moduleName, name));
@@ -59,30 +81,57 @@ public final class X2cImages {
             String moduleName,
             String name,
             ImageLoadListener listener) {
-        Objects.requireNonNull(target, "target");
-        Objects.requireNonNull(listener, "listener");
+        if (target == null) {
+            X2cSafety.misuse("X2cImages.load", "target is null");
+            return;
+        }
+        if (listener == null) listener = ImageLoadAdapter.NONE;
         // Cancel first: even if this lookup fails, a previous request must not complete into a
         // recycled view afterwards.
         cancel(target);
-        ImageAsset asset = get(moduleName, name);
-        ImageLoader current = loader;
-        if (current == null) {
-            throw new IllegalStateException("Install host X2cImages.setLoader(...) before loading CDN images");
+        ImageAsset asset;
+        try {
+            asset = find(moduleName, name);
+        } catch (RuntimeException unknown) {
+            X2cSafety.missingResource(moduleName, "drawable", name, unknown);
+            listener.onFailure(unknown(moduleName, name), unknown);
+            return;
         }
         RequestSlot slot = slot(target);
         TrackedListener tracked = new TrackedListener(slot, listener);
-        ImageRequest request = current.load(target, asset, tracked);
+        ImageLoader current = loader;
+        if (current == null) {
+            // Generated layouts call this during inflation: a missing host loader degrades to a
+            // reported image failure instead of failing the whole page.
+            tracked.onFailure(asset, new IllegalStateException(
+                    "Install host X2cImages.setLoader(...) before loading CDN images"));
+            return;
+        }
+        ImageRequest request;
+        try {
+            request = current.load(target, asset, tracked);
+        } catch (RuntimeException | LinkageError loaderFailure) {
+            if (!tracked.isFinished()) tracked.onFailure(asset, loaderFailure);
+            return;
+        }
         if (request != null) {
             slot.attach(tracked, request);
         }
     }
 
     public static void cancel(ImageView target) {
-        Objects.requireNonNull(target, "target");
+        if (target == null) return;
         RequestSlot slot = existingSlot(target);
         ImageRequest request = slot == null ? null : slot.take();
         if (request != null) {
-            request.cancel();
+            try {
+                request.cancel();
+            } catch (RuntimeException | LinkageError cancelFailure) {
+                // The slot is already released; a late callback of the old request is ignored.
+                X2cMonitor.report(X2cEvent.builder("x2c.image.load")
+                        .failure(X2cEvent.ErrorCodes.IMAGE_LOAD_FAILED, cancelFailure)
+                        .attribute("step", "cancel"));
+            }
         }
     }
 
