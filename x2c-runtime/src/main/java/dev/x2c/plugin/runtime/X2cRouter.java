@@ -8,7 +8,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import dev.x2c.plugin.api.PluginRoutes;
-import dev.x2c.plugin.loader.PluginException;
 import dev.x2c.runtime.X2cEvent;
 import dev.x2c.runtime.X2cEvent.ErrorCodes;
 import dev.x2c.runtime.X2cMonitor;
@@ -31,10 +30,15 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *
  * <p>Plugin routes come from {@code @X2cPluginActivity(route = ..., entry = ...)}; host routes from
  * {@link #registerHostRoute}. Opening a plugin route checks the server configuration, loads the
- * plugin through {@link X2cPluginManager} when needed, resolves the route, copies query parameters
+ * plugin through {@code X2cPluginManager} when needed, resolves the route, copies query parameters
  * (as Strings, overridden by explicit extras) into the Intent and starts the page. Every outcome is
  * delivered to the callback on the main thread and reported as {@code x2c.router.open}. Plugin
  * code can use the router too, for example to open host pages without naming host classes.</p>
+ *
+ * <p>A module integrated as a normal AAR keeps the same URIs: the host registers its pages with
+ * {@link #registerBundledRoute}, and callers do not change when the module switches modes. This
+ * class is part of {@code x2c-runtime}; only a host that opens delivered plugins also needs
+ * {@code x2c-plugin-runtime}. Without it, plugin routes fail with {@code NOT_CONFIGURED}.</p>
  */
 public final class X2cRouter {
     /** Result of one {@link #open} call, delivered on the main thread. */
@@ -160,10 +164,19 @@ public final class X2cRouter {
     private static final Options DEFAULT_OPTIONS = Options.builder().build();
     private static final Map<String, Class<? extends Activity>> HOST_ROUTES =
             new LinkedHashMap<String, Class<? extends Activity>>();
+    /** pluginId -> path -> page of modules packaged into the host APK. Guarded by HOST_ROUTES. */
+    private static final Map<String, Map<String, Class<? extends Activity>>> BUNDLED_ROUTES =
+            new LinkedHashMap<String, Map<String, Class<? extends Activity>>>();
     private static final List<Interceptor> INTERCEPTORS = new CopyOnWriteArrayList<Interceptor>();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    /** Null in a host without x2c-plugin-runtime, or before any plugin API was used. */
+    private static volatile PluginRouteBackend pluginBackend;
 
     private X2cRouter() {}
+
+    static void setPluginBackend(PluginRouteBackend backend) {
+        pluginBackend = backend;
+    }
 
     /**
      * Registers a host page reachable as {@code x2c://host<path>}. An invalid path, or one that
@@ -182,16 +195,77 @@ public final class X2cRouter {
                     "Host routes need an Activity and a path such as /settings: " + path);
             return;
         }
-        Class<? extends Activity> previous;
         synchronized (HOST_ROUTES) {
-            previous = HOST_ROUTES.get(normalized);
-            if (previous == null) HOST_ROUTES.put(normalized, activity);
+            register("X2cRouter.registerHostRoute", HOST_ROUTES, normalized, activity);
         }
-        if (previous != null && previous != activity) {
-            X2cSafety.misuse("X2cRouter.registerHostRoute", "Host route " + normalized
-                    + " stays registered to " + previous.getName() + "; ignored "
-                    + activity.getName());
+    }
+
+    /**
+     * Registers a page of a module that is packaged into the host APK (normal AAR mode), reachable as
+     * {@code x2c://<pluginId><path>} like the delivered plugin would be; {@code ""} is its entry page.
+     * The Activity is a regular Manifest component. A pluginId registered here belongs to the APK:
+     * the router never loads a delivered plugin for it. Invalid or conflicting registrations are
+     * reported and ignored.
+     */
+    public static void registerBundledRoute(
+            String pluginId, String path, Class<? extends Activity> activity) {
+        String normalized;
+        try {
+            // Parsing the resulting URI applies the same syntax rules as opening it.
+            PluginRoutes.Target target = PluginRoutes.parse(PluginRoutes.SCHEME + "://" + pluginId);
+            if (pluginId == null || !pluginId.equals(target.target) || target.isHost()) {
+                throw new IllegalArgumentException("Not a pluginId: " + pluginId);
+            }
+            normalized = PluginRoutes.normalizePath(path);
+        } catch (IllegalArgumentException invalid) {
+            X2cSafety.misuse("X2cRouter.registerBundledRoute", invalid);
+            return;
         }
+        if (activity == null) {
+            X2cSafety.misuse("X2cRouter.registerBundledRoute", "activity is null: " + path);
+            return;
+        }
+        synchronized (HOST_ROUTES) {
+            Map<String, Class<? extends Activity>> routes = BUNDLED_ROUTES.get(pluginId);
+            if (routes == null) {
+                routes = new LinkedHashMap<String, Class<? extends Activity>>();
+                BUNDLED_ROUTES.put(pluginId, routes);
+            }
+            register("X2cRouter.registerBundledRoute", routes, normalized, activity);
+        }
+    }
+
+    private static void register(String api, Map<String, Class<? extends Activity>> routes,
+            String path, Class<? extends Activity> activity) {
+        Class<? extends Activity> previous = routes.get(path);
+        if (previous == null) {
+            routes.put(path, activity);
+        } else if (previous != activity) {
+            X2cSafety.misuse(api, "Route " + path + " stays registered to " + previous.getName()
+                    + "; ignored " + activity.getName());
+        }
+    }
+
+    /**
+     * Whether {@link #open} is expected to find {@code uri} now, for example to show or hide an
+     * entrance. True for a registered host or bundled page, a page of a loaded plugin, and any page
+     * of a plugin that is configured but not loaded yet: its routes are only known after loading.
+     * Never loads anything; interceptors are not consulted.
+     */
+    public static boolean canOpen(String uri) {
+        PluginRoutes.Target target;
+        try {
+            target = PluginRoutes.parse(uri);
+        } catch (RuntimeException invalid) {
+            return false;
+        }
+        synchronized (HOST_ROUTES) {
+            if (target.isHost()) return HOST_ROUTES.containsKey(target.path);
+            Map<String, Class<? extends Activity>> bundled = BUNDLED_ROUTES.get(target.target);
+            if (bundled != null) return bundled.containsKey(target.path);
+        }
+        PluginRouteBackend backend = pluginBackend;
+        return backend != null && backend.canOpen(target.target, target.path);
     }
 
     public static void addInterceptor(Interceptor interceptor) {
@@ -280,23 +354,28 @@ public final class X2cRouter {
                 return;
             }
         }
-        if (request.isHost()) {
-            openHost(context, request, options, started);
+        Map<String, Class<? extends Activity>> packaged;
+        Class<? extends Activity> activity;
+        synchronized (HOST_ROUTES) {
+            packaged = request.isHost() ? HOST_ROUTES : BUNDLED_ROUTES.get(request.pluginId);
+            activity = packaged == null ? null : packaged.get(request.path);
+        }
+        if (packaged == null) {
+            openPlugin(context, request, options, started);
         } else {
-            ensureReady(context, request, options, started);
+            openPackaged(context, request, activity, options, started);
         }
     }
 
-    private static void openHost(Context context, Request request, Options options, long started) {
-        Class<? extends Activity> activity;
-        synchronized (HOST_ROUTES) {
-            activity = HOST_ROUTES.get(request.path);
-        }
+    /** Opens a Manifest Activity of the host APK; {@code activity} is null for an unknown path. */
+    private static void openPackaged(Context context, Request request,
+            Class<? extends Activity> activity, Options options, long started) {
         if (activity == null) {
             fail(request, options, started, ErrorCodes.ROUTE_NOT_FOUND, null);
             return;
         }
-        Intent intent = new Intent(context, activity).putExtras(request.extras);
+        Intent intent = new Intent(context, activity);
+        intent.putExtras(request.extras);
         intent.addFlags(options.flags);
         try {
             launch(context, intent, options);
@@ -307,90 +386,44 @@ public final class X2cRouter {
         succeed(request, options, started);
     }
 
-    /** Loads the plugin when needed, optionally waiting for the configuration result. */
-    private static void ensureReady(
+    private static void openPlugin(
             final Context context, final Request request, final Options options,
             final long started) {
-        if (PluginActivityManager.isInstalled(request.pluginId)) {
-            openPlugin(context, request, options, started);
-            return;
-        }
-        if (!X2cPluginManager.isInitialized()) {
+        final PluginRouteBackend backend = pluginBackend;
+        if (backend == null) {
             fail(request, options, started, ErrorCodes.NOT_CONFIGURED, null);
             return;
         }
-        final X2cPluginManager manager = X2cPluginManager.get();
-        if (manager.isLoadable(request.pluginId)) {
-            loadAndOpen(manager, context, request, options, started);
-            return;
-        }
-        if (options.waitForReadyMs <= 0 || manager.isConfigured()) {
-            fail(request, options, started, notLoadableCode(manager, request), null);
-            return;
-        }
-        manager.awaitLoadable(request.pluginId, options.waitForReadyMs,
-                new X2cPluginManager.ReadinessCallback() {
-                    @Override public void onResult(boolean loadable) {
-                        if (loadable) {
-                            loadAndOpen(manager, context, request, options, started);
-                        } else {
-                            fail(request, options, started, manager.isConfigured()
-                                    ? notLoadableCode(manager, request)
-                                    : ErrorCodes.ROUTE_WAIT_TIMEOUT, null);
-                        }
+        backend.prepare(request.pluginId, options.waitForReadyMs,
+                new PluginRouteBackend.Callback() {
+                    @Override public void onReady() {
+                        launchPlugin(backend, context, request, options, started);
+                    }
+
+                    @Override public void onFailed(String errorCode, Throwable error) {
+                        fail(request, options, started, errorCode, error);
                     }
                 });
     }
 
-    private static String notLoadableCode(X2cPluginManager manager, Request request) {
-        return manager.isCrashBlocked(request.pluginId)
-                ? ErrorCodes.PLUGIN_CRASH_BLOCKED : ErrorCodes.NOT_CONFIGURED;
-    }
-
-    private static void loadAndOpen(
-            X2cPluginManager manager, final Context context, final Request request,
-            final Options options, final long started) {
-        manager.loadAsync(request.pluginId, new X2cPluginManager.LoadCallback() {
-            @Override public void onLoaded(X2cPluginManager.LoadedPlugin plugin) {
-                openPlugin(context, request, options, started);
-            }
-
-            @Override public void onFailed(PluginException error) {
-                fail(request, options, started, error.errorCode, error);
-            }
-        });
-    }
-
-    private static void openPlugin(Context context, Request request, Options options, long started) {
-        String activity = PluginActivityManager.resolveRoute(request.pluginId, request.path);
-        if (activity == null) {
-            fail(request, options, started, ErrorCodes.ROUTE_NOT_FOUND, null);
-            return;
-        }
-        if (X2cPluginManager.isPageBlocked(request.pluginId, activity)) {
-            fail(request, options, started, ErrorCodes.PLUGIN_CRASH_BLOCKED, null);
-            return;
-        }
-        Intent pluginIntent = new Intent().putExtras(request.extras);
-        pluginIntent.addFlags(options.flags);
+    private static void launchPlugin(PluginRouteBackend backend, Context context, Request request,
+            Options options, long started) {
+        Intent intent = new Intent();
+        intent.putExtras(request.extras);
+        intent.addFlags(options.flags);
+        String errorCode;
         try {
-            if (context instanceof Activity && ((Activity) context).isDestroyed()) {
-                // The user left the calling page while the plugin was being prepared.
-                throw new IllegalStateException("Calling Activity is already destroyed");
-            }
-            if (options.requestCode >= 0) {
-                PluginActivityManager.launchForResult(requireActivity(context),
-                        request.pluginId, activity, pluginIntent, options.requestCode,
-                        options.activityOptions);
-            } else {
-                PluginActivityManager.launch(context, request.pluginId, activity,
-                        pluginIntent, options.activityOptions);
-            }
+            errorCode = backend.launch(context, request.pluginId, request.path, intent,
+                    options.requestCode, options.activityOptions);
         } catch (RuntimeException error) {
             fail(request, options, started, ErrorCodes.ROUTE_LAUNCH_FAILED, error);
             return;
         }
-        succeed(request, options, started);
+        if (errorCode == null) {
+            succeed(request, options, started);
+        } else {
+            fail(request, options, started, errorCode, null);
+        }
     }
 
     private static void launch(Context context, Intent intent, Options options) {
@@ -403,7 +436,7 @@ public final class X2cRouter {
         context.startActivity(intent, options.activityOptions);
     }
 
-    private static Activity requireActivity(Context context) {
+    static Activity requireActivity(Context context) {
         if (!(context instanceof Activity)) {
             throw new IllegalArgumentException("forResult requires an Activity context");
         }

@@ -24,7 +24,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Static bytecode-rewrite targets for ContentResolver URI virtualization.
@@ -37,6 +39,10 @@ public final class PluginContentResolver {
     private static final String SQL_SELECTION = "android:query-arg-sql-selection";
     private static final String SQL_SELECTION_ARGS = "android:query-arg-sql-selection-args";
     private static final String SQL_SORT_ORDER = "android:query-arg-sql-sort-order";
+
+    /** Observers registered on plugin URIs, until they are unregistered. */
+    private static final Map<ContentObserver, RoutedObserver> OBSERVERS =
+            new IdentityHashMap<ContentObserver, RoutedObserver>();
 
     private PluginContentResolver() {}
 
@@ -203,7 +209,7 @@ public final class PluginContentResolver {
 
     public static void notifyChange(
             ContentResolver resolver, Uri uri, ContentObserver observer) {
-        resolver.notifyChange(route(uri), observer);
+        resolver.notifyChange(route(uri), routed(observer));
     }
 
     public static void notifyChange(
@@ -211,18 +217,18 @@ public final class PluginContentResolver {
             Uri uri,
             ContentObserver observer,
             boolean syncToNetwork) {
-        resolver.notifyChange(route(uri), observer, syncToNetwork);
+        resolver.notifyChange(route(uri), routed(observer), syncToNetwork);
     }
 
     @TargetApi(24)
     public static void notifyChange(
             ContentResolver resolver, Uri uri, ContentObserver observer, int flags) {
         if (Build.VERSION.SDK_INT < 24) {
-            resolver.notifyChange(route(uri), observer,
+            resolver.notifyChange(route(uri), routed(observer),
                     (flags & ContentResolver.NOTIFY_SYNC_TO_NETWORK) != 0);
             return;
         }
-        resolver.notifyChange(route(uri), observer, flags);
+        resolver.notifyChange(route(uri), routed(observer), flags);
     }
 
     @TargetApi(30)
@@ -237,7 +243,7 @@ public final class PluginContentResolver {
         }
         List<Uri> routed = new ArrayList<Uri>(uris.size());
         for (Uri uri : uris) routed.add(route(uri));
-        resolver.notifyChange(routed, observer, flags);
+        resolver.notifyChange(routed, routed(observer), flags);
     }
 
     public static void registerContentObserver(
@@ -245,7 +251,99 @@ public final class PluginContentResolver {
             Uri uri,
             boolean notifyForDescendants,
             ContentObserver observer) {
-        resolver.registerContentObserver(route(uri), notifyForDescendants, observer);
+        Uri routed = route(uri);
+        if (routed == uri || observer == null) {
+            resolver.registerContentObserver(uri, notifyForDescendants, observer);
+            return;
+        }
+        RoutedObserver wrapper;
+        synchronized (OBSERVERS) {
+            wrapper = OBSERVERS.get(observer);
+            if (wrapper == null) {
+                wrapper = new RoutedObserver(observer);
+                OBSERVERS.put(observer, wrapper);
+            }
+        }
+        resolver.registerContentObserver(routed, notifyForDescendants, wrapper);
+    }
+
+    public static void unregisterContentObserver(
+            ContentResolver resolver, ContentObserver observer) {
+        RoutedObserver wrapper;
+        synchronized (OBSERVERS) {
+            wrapper = OBSERVERS.remove(observer);
+        }
+        if (wrapper != null) resolver.unregisterContentObserver(wrapper);
+        // The same observer may watch host URIs too; unregistering an unknown one is a no-op.
+        resolver.unregisterContentObserver(observer);
+    }
+
+    /** Lets notifyChange recognize the notifying observer by the instance that is registered. */
+    private static ContentObserver routed(ContentObserver observer) {
+        synchronized (OBSERVERS) {
+            RoutedObserver wrapper = OBSERVERS.get(observer);
+            return wrapper == null ? observer : wrapper;
+        }
+    }
+
+    /** Reports changes of a routed URI under the plugin's own authority. */
+    private static final class RoutedObserver extends ContentObserver {
+        private final ContentObserver delegate;
+
+        RoutedObserver(ContentObserver delegate) {
+            super(null); // The delegate dispatches on its own Handler.
+            this.delegate = delegate;
+        }
+
+        @Override public boolean deliverSelfNotifications() {
+            return delegate.deliverSelfNotifications();
+        }
+
+        @Override public void onChange(boolean selfChange) {
+            onChange(selfChange, null);
+        }
+
+        @SuppressWarnings("deprecation")
+        @Override public void onChange(boolean selfChange, Uri uri) {
+            delegate.dispatchChange(selfChange, restoreNullable(uri));
+        }
+
+        @TargetApi(30)
+        @Override public void onChange(boolean selfChange, Uri uri, int flags) {
+            delegate.dispatchChange(selfChange, restoreNullable(uri), flags);
+        }
+    }
+
+    public static void setNotificationUri(Cursor cursor, ContentResolver resolver, Uri uri) {
+        cursor.setNotificationUri(resolver, route(uri));
+    }
+
+    @TargetApi(29)
+    public static void setNotificationUris(
+            Cursor cursor, ContentResolver resolver, List<Uri> uris) {
+        List<Uri> routed = new ArrayList<Uri>(uris.size());
+        for (Uri uri : uris) routed.add(route(uri));
+        if (Build.VERSION.SDK_INT >= 29) cursor.setNotificationUris(resolver, routed);
+        else if (!routed.isEmpty()) cursor.setNotificationUri(resolver, routed.get(0));
+    }
+
+    public static Uri getNotificationUri(Cursor cursor) {
+        return restoreNullable(cursor.getNotificationUri());
+    }
+
+    @TargetApi(29)
+    public static List<Uri> getNotificationUris(Cursor cursor) {
+        List<Uri> routed;
+        if (Build.VERSION.SDK_INT >= 29) {
+            routed = cursor.getNotificationUris();
+        } else {
+            Uri uri = cursor.getNotificationUri();
+            routed = uri == null ? null : java.util.Collections.singletonList(uri);
+        }
+        if (routed == null) return null;
+        List<Uri> result = new ArrayList<Uri>(routed.size());
+        for (Uri uri : routed) result.add(restoreNullable(uri));
+        return result;
     }
 
     public static InputStream openInputStream(ContentResolver resolver, Uri uri)

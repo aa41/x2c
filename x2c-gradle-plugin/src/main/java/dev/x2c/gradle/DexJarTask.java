@@ -114,13 +114,14 @@ public abstract class DexJarTask extends DefaultTask {
         }
         Files.createDirectories(work);
 
-        File d8 = getD8Executable().get().getAsFile();
         List<String> arguments = new ArrayList<String>();
-        if (isWindows()) {
-            arguments.add("cmd.exe");
-            arguments.add("/c");
-        }
-        arguments.add(d8.getAbsolutePath());
+        // Not the d8 script: it runs whatever "java" is on PATH, while findD8() selected an
+        // implementation for the JVM running Gradle.
+        arguments.add(new File(System.getProperty("java.home"),
+                isWindows() ? "bin/java.exe" : "bin/java").getAbsolutePath());
+        arguments.add("-cp");
+        arguments.add(getD8ImplementationJar().get().getAsFile().getAbsolutePath());
+        arguments.add("com.android.tools.r8.D8");
         arguments.add("--release");
         arguments.add("--min-api");
         arguments.add(String.valueOf(getMinApi().get()));
@@ -140,11 +141,16 @@ public abstract class DexJarTask extends DefaultTask {
         File output = getOutputJar().get().getAsFile();
         Files.createDirectories(output.toPath().getParent());
         try (JarOutputStream jar = new JarOutputStream(new BufferedOutputStream(new FileOutputStream(output)))) {
-            JarEntry entry = new JarEntry("classes.dex");
-            entry.setTime(0L);
-            jar.putNextEntry(entry);
-            Files.copy(dex, jar);
-            jar.closeEntry();
+            // One DEX file holds 65536 method references; D8 continues in classes2.dex and so on,
+            // which DexClassLoader reads from the same JAR.
+            for (int index = 1; Files.isRegularFile(dex); index++) {
+                JarEntry entry = new JarEntry(dex.getFileName().toString());
+                entry.setTime(0L);
+                jar.putNextEntry(entry);
+                Files.copy(dex, jar);
+                jar.closeEntry();
+                dex = work.resolve("classes" + (index + 1) + ".dex");
+            }
             // The host extracts these for its process ABI; the payload digest covers them.
             for (NativeLibraryVerifier.Library library : nativeLibraries) {
                 JarEntry nativeEntry = new JarEntry(library.entryName());
@@ -179,11 +185,24 @@ public abstract class DexJarTask extends DefaultTask {
     }
 
     private static void runD8(List<String> arguments) throws IOException {
-        Process process = new ProcessBuilder(arguments).inheritIO().start();
+        // Inherited output of a Gradle daemon never reaches the user's console.
+        Process process = new ProcessBuilder(arguments).redirectErrorStream(true).start();
+        process.getOutputStream().close();
+        java.io.ByteArrayOutputStream captured = new java.io.ByteArrayOutputStream();
+        try (InputStream output = process.getInputStream()) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = output.read(buffer)) >= 0) captured.write(buffer, 0, count);
+        }
+        String messages = new String(captured.toByteArray(), StandardCharsets.UTF_8).trim();
         try {
             int exitCode = process.waitFor();
             if (exitCode != 0) {
-                throw new GradleException("D8 failed with exit code " + exitCode);
+                throw new GradleException("D8 failed with exit code " + exitCode
+                        + (messages.isEmpty() ? "" : ":\n" + messages));
+            }
+            if (!messages.isEmpty()) {
+                org.gradle.api.logging.Logging.getLogger(DexJarTask.class).info(messages);
             }
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();

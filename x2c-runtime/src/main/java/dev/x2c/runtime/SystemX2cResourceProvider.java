@@ -19,7 +19,8 @@ final class SystemX2cResourceProvider implements X2cResourceProvider {
     private final Context context;
     private final Resources resources;
     private final String packageName;
-    private final ConcurrentMap<String, Integer> identifiers =
+    /** Resource IDs are constant per process and package, while providers are short-lived. */
+    private static final ConcurrentMap<String, Integer> IDENTIFIERS =
             new ConcurrentHashMap<String, Integer>();
 
     SystemX2cResourceProvider(Context context) {
@@ -45,11 +46,11 @@ final class SystemX2cResourceProvider implements X2cResourceProvider {
     public int findIdentifier(String type, String name) {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(name, "name");
-        String key = type + '/' + name;
-        Integer cached = identifiers.get(key);
+        String key = packageName + ':' + type + '/' + name;
+        Integer cached = IDENTIFIERS.get(key);
         if (cached != null) return cached.intValue();
         int resolved = resources.getIdentifier(name, type, packageName);
-        Integer previous = identifiers.putIfAbsent(key, Integer.valueOf(resolved));
+        Integer previous = IDENTIFIERS.putIfAbsent(key, Integer.valueOf(resolved));
         return previous == null ? resolved : previous.intValue();
     }
 
@@ -100,18 +101,18 @@ final class SystemX2cResourceProvider implements X2cResourceProvider {
     }
 
     @Override
-    public float getDimension(Context ignored, String name) {
-        return resources.getDimension(getIdentifier("dimen", name));
+    public float getDimension(Context requestContext, String name) {
+        return resources(requestContext).getDimension(getIdentifier("dimen", name));
     }
 
     @Override
-    public int getDimensionPixelOffset(Context ignored, String name) {
-        return resources.getDimensionPixelOffset(getIdentifier("dimen", name));
+    public int getDimensionPixelOffset(Context requestContext, String name) {
+        return resources(requestContext).getDimensionPixelOffset(getIdentifier("dimen", name));
     }
 
     @Override
-    public int getDimensionPixelSize(Context ignored, String name) {
-        return resources.getDimensionPixelSize(getIdentifier("dimen", name));
+    public int getDimensionPixelSize(Context requestContext, String name) {
+        return resources(requestContext).getDimensionPixelSize(getIdentifier("dimen", name));
     }
 
     @Override
@@ -177,6 +178,17 @@ final class SystemX2cResourceProvider implements X2cResourceProvider {
         return getPlural(name, quantity, arguments);
     }
 
+    CharSequence getQuantityText(String name, int count) {
+        return resources.getQuantityText(getIdentifier("plurals", name), count);
+    }
+
+    String getQuantityString(String name, int count, Object... arguments) {
+        int identifier = getIdentifier("plurals", name);
+        return arguments.length == 0
+                ? resources.getQuantityString(identifier, count)
+                : resources.getQuantityString(identifier, count, arguments);
+    }
+
     /**
      * An integer that Android maps to {@code quantity} in the current locale. The number itself is
      * never displayed: format arguments are supplied separately. A category the locale does not use
@@ -213,14 +225,20 @@ final class SystemX2cResourceProvider implements X2cResourceProvider {
     @SuppressWarnings("deprecation")
     public Drawable getDrawable(Context requestContext, String name) {
         int identifier = getIdentifier("drawable", name);
-        return Build.VERSION.SDK_INT >= 21
-                ? resources.getDrawable(
-                        identifier, Objects.requireNonNull(requestContext, "context").getTheme())
-                : resources.getDrawable(identifier);
+        Resources.Theme theme = Objects.requireNonNull(requestContext, "context").getTheme();
+        return resources(requestContext).getDrawable(identifier, theme);
     }
 
-    void clearIdentifierCache() {
-        identifiers.clear();
+    /**
+     * The caller's Context decides density, night mode and other configuration, as it does for
+     * plugin-declared values; the handle may have been created with the Application.
+     */
+    private Resources resources(Context requestContext) {
+        return requestContext == null ? resources : requestContext.getResources();
+    }
+
+    static void clearIdentifierCache() {
+        IDENTIFIERS.clear();
     }
 
     ImageAsset image(String moduleName, String name) {

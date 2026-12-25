@@ -38,12 +38,12 @@ public abstract class TransformPluginActivitiesTask extends DefaultTask {
 
     /** Resolved runtime artifacts copied into and transformed as plugin-private classes. */
     @InputFiles
-    @PathSensitive(PathSensitivity.NONE)
+    @PathSensitive(PathSensitivity.NAME_ONLY)
     public abstract ConfigurableFileCollection getDependencyArtifacts();
 
     /** Compile-only classpath candidates; only marked Activity base closures are copied. */
     @InputFiles
-    @PathSensitive(PathSensitivity.NONE)
+    @PathSensitive(PathSensitivity.NAME_ONLY)
     public abstract ConfigurableFileCollection getCompileOnlyArtifacts();
 
     /**
@@ -105,7 +105,10 @@ public abstract class TransformPluginActivitiesTask extends DefaultTask {
         for (File artifact : sorted) {
             if (artifact.isDirectory()) {
                 try (Stream<Path> paths = Files.walk(artifact.toPath())) {
-                    Path payload = paths.filter(Files::isRegularFile).sorted().findFirst().orElse(null);
+                    Path payload = paths.filter(Files::isRegularFile)
+                            .filter(path -> !isInert(artifact.toPath().relativize(path).toString()
+                                    .replace(File.separatorChar, '/')))
+                            .sorted().findFirst().orElse(null);
                     if (payload != null) {
                         throw forbiddenPayload(artifact, artifact.toPath().relativize(payload).toString());
                     }
@@ -117,7 +120,7 @@ public abstract class TransformPluginActivitiesTask extends DefaultTask {
                 java.util.Enumeration<JarEntry> entries = jar.entries();
                 while (entries.hasMoreElements()) {
                     JarEntry entry = entries.nextElement();
-                    if (!entry.isDirectory() && !"META-INF/MANIFEST.MF".equals(entry.getName())) {
+                    if (!entry.isDirectory() && !isInert(entry.getName())) {
                         throw forbiddenPayload(artifact, entry.getName());
                     }
                 }
@@ -127,13 +130,30 @@ public abstract class TransformPluginActivitiesTask extends DefaultTask {
         }
     }
 
+    /**
+     * Entries whose absence from the payload changes nothing. AGP's Java-resource view of a plain
+     * JAR is the whole JAR including its classes, which the class view already delivers. Service
+     * declarations are not inert: ServiceLoader would silently find nothing.
+     */
+    static boolean isInert(String entry) {
+        if (entry.endsWith(".class")) return true;
+        if (entry.startsWith("META-INF/")) return !entry.startsWith("META-INF/services/");
+        return entry.endsWith(".kotlin_builtins") || entry.endsWith(".kotlin_metadata")
+                || entry.equals("DebugProbesKt.bin")
+                || entry.matches("(?i)(?:LICENSE|NOTICE|README|CHANGELOG)[^/]*");
+    }
+
     private static GradleException forbiddenPayload(File artifact, String entry) {
         return new GradleException(
-                "First-stage plugin dependency closure is class-only; Android resources, "
-                        + "Java resources, assets and native libraries of dependencies are "
-                        + "rejected: " + artifact.getName() + " -> " + entry
-                        + ". Package plugin-owned lib*.so files from the plugin module's "
-                        + "src/<sourceSet>/jniLibs/<abi>/ or x2c.nativeLibraryDirectories.");
+                "Plugin dependencies are class-only; their Android resources, Java resources, "
+                        + "assets and native libraries never reach the device: "
+                        + artifact.getName() + " -> " + entry
+                        + (entry.endsWith(".so")
+                                ? ". Package plugin-owned lib*.so files from the plugin module's "
+                                        + "src/<sourceSet>/jniLibs/<abi>/ or "
+                                        + "x2c.nativeLibraryDirectories."
+                                : ". Let the host provide this dependency: declare it compileOnly "
+                                        + "here and add it to the host application."));
     }
 
     private static String report(ActivityTransformResult result) {

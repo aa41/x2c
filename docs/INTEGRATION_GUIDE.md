@@ -124,6 +124,7 @@ res.setContentView(this, "activity_checkout");
 TextView title = res.requireView(getWindow().getDecorView(), "title", TextView.class);
 title.setText(res.string("order_title", orderNo));
 int color = res.color("brand_primary");
+String items = res.getQuantityString("cart_items", count, count); // 与 Resources 相同：count 选择复数形式
 res.loadImage(bannerView, "checkout_banner");            // 插件位图走 CDN + 宿主图片加载器
 Drawable icon = res.getDrawable(this, "host_only_icon"); // 插件未声明时回退宿主资源
 ```
@@ -174,7 +175,10 @@ Drawable icon = res.getDrawable(this, "host_only_icon"); // 插件未声明时�
 - **插件页面禁止直接调用三方 SDK**（统计、支付、登录、分享、推送、广告等）。需要的能力由宿主封装成
   接口类（插件以 `compileOnly` 调用），SDK 的初始化、Activity 传递和生命周期都在宿主实现内部处理。
   三方 SDK 普遍依赖真实 Activity 身份、Manifest 声明或 AndroidX，插件页面无法保证这些前提。
-- 插件自己的代码确实需要在宿主容器上执行某个 Activity API 时，显式写 `getContainerActivity().xxx()`。
+- 确实需要系统真实 Activity 时（宿主封装的 SDK、代理表外的 API），写 `X2C.frameworkActivity(this)`：插件页面返回
+  宿主容器，普通 Activity 原样返回，同一份源码在插件和 AAR 两种模式下都能编译和运行。
+- `onNewIntent` 与原生一致，不会自动替换 `getIntent()`；需要时自己调用 `setIntent(intent)`。
+- 组件类不能声明与 runtime 基类 final 方法同签名的非 private 方法（如 `getPluginId()`），构建时会要求改名。
 - **返回键（重要）**：targetSdk 36 的应用在 Android 16+ 上不再收到 `onBackPressed()`。页面内有可回退
   状态（详情、全屏、弹层）时，在该状态期间通过 `getOnBackInvokedDispatcher()` 注册
   `OnBackInvokedCallback`，退出状态时注销，同时保留 `onBackPressed()` 兼容旧系统。参考 fixture 中的
@@ -267,7 +271,7 @@ dependencies {
 ```
 
 整个应用中这几个模块只能各有一份。`x2c-plugin-runtime` 自带 128 个容器 Activity 和 consumer
-混淆规则，无需手写 Manifest。
+混淆规则，无需手写 Manifest。只集成普通 AAR、不加载下发插件的宿主只需要 `x2c-runtime`，路由同样可用。
 
 ### 3.2 Application 初始化
 
@@ -275,6 +279,7 @@ dependencies {
 @Override public void onCreate() {
     super.onCreate();
     // 1. X2C 与插件 Activity 主题表（加固/壳 SDK 场景放在其就绪之后）
+    //    最简写法是 X2C.init(this)：未声明 themeKey 的页面使用 SDK 自带的浅色无标题栏主题
     X2C.init(this, PluginHostConfig.builder()
             .defaultActivityTheme(R.style.HostPluginDefault)
             .activityTheme("checkout.light.v1", R.style.HostPluginCheckout)
@@ -286,7 +291,8 @@ dependencies {
     X2cMonitor.setAttributeProvider(() -> HostTracker.commonFields());
     // 4. 插件管理器（只初始化，不加载任何插件）
     X2cPluginManager.initialize(this, PluginRepository.Config
-            .builder(PublisherKeys.CURRENT, X2cPluginManager.hostVersionCode(this))
+            .builder(PluginSignatureVerifier.publicKey(PublisherKeys.CURRENT),   // PEM 或 Base64 文本
+                    X2cPluginManager.hostVersionCode(this))
             // .downloader(new OkHttpPluginDownloader(client))  // 可选：复用宿主网络栈
             .build());
 }
@@ -305,20 +311,9 @@ SDK 不调用配置接口。宿主按自己的协议请求，把每个插件条�
 签名脚本生成的 `config-entry.json` 结构（见 4.2）：
 
 ```java
-void onPluginConfig(JSONArray plugins) throws Exception {   // 任意线程
-    List<PluginSpec> specs = new ArrayList<>();
-    for (int i = 0; i < plugins.length(); i++) {
-        JSONObject p = plugins.getJSONObject(i);
-        specs.add(PluginSpec.builder(
-                        Base64.decode(p.getString("descriptor"), Base64.DEFAULT),
-                        Base64.decode(p.getString("signature"), Base64.DEFAULT),
-                        p.getString("payloadUrl"))
-                .expect(p.getString("pluginId"), p.getLong("versionCode"))
-                .payloadSize(p.optLong("size", -1))
-                .entryClassName(p.optString("entryClass", null))
-                .build());
-    }
-    X2cPluginManager.get().applyConfig(specs, result -> refreshPluginEntrances());
+void onPluginConfig(JSONArray plugins) {   // 任意线程
+    X2cPluginManager.get().applyConfig(
+            PluginSpec.fromJson(plugins), result -> refreshPluginEntrances());
 }
 
 void onPluginConfigTimeout() {          // 仅在请求明确超时后
@@ -328,6 +323,8 @@ void onPluginConfigTimeout() {          // 仅在请求明确超时后
 ```
 
 - 配置返回前不会加载任何插件；超时兜底只复用服务端为**当前宿主版本**确认过的插件，宿主升级后失效。
+- `PluginSpec.fromJson` 逐条解析：某一条损坏时上报 `CONFIG_INVALID` 并跳过，不影响其他插件；传入 null（没有可用应答）
+  不改变任何状态，空数组表示停用全部插件。自定义协议用 `PluginSpec.builder(...)`。
 - 回调结果中每个插件为 `READY`（可加载）、`PENDING_RESTART`（新版本已下载，下次冷启动生效）或
   `FAILED`（看 `error.errorCode`）。
 
@@ -373,6 +370,16 @@ X2cRouter.open(context, "x2c://com.example.checkout/order/detail", X2cRouter.Opt
   X2cRouter.registerHostRoute("/login", LoginActivity.class);   // Application.onCreate
   X2cRouter.open(pluginActivity, "x2c://host/login");           // 插件内
   ```
+- **随包模块**：以普通 AAR 集成的模块由宿主登记页面后，使用与插件相同的 URI，调用方不用随模式修改：
+
+  ```java
+  X2cRouter.registerBundledRoute("com.example.checkout", "", CheckoutHomeActivity.class);   // 默认页
+  X2cRouter.registerBundledRoute("com.example.checkout", "/order/detail", OrderDetailActivity.class);
+  ```
+
+  登记过的 pluginId 归宿主 APK 所有，路由不会再为它加载下发的插件。
+- **入口显隐**：`X2cRouter.canOpen(uri)` 判断当前能否打开（宿主页、随包页、已加载插件的页面，以及已配置但未加载的
+  插件），不触发加载。
 - **拦截器**：`X2cRouter.addInterceptor((context, request) -> ...)` 按注册顺序执行，返回 `true` 表示已
   处理（如跳转登录、降级到 H5/宿主页），路由随之结束并回调 `ROUTE_INTERCEPTED`；拦截器也可向
   `request.extras` 追加参数。
@@ -414,7 +421,7 @@ openssl rsa -in publisher.pem -pubout -outform DER | base64                     
 ```
 
 宿主中用 `KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(Base64.decode(公钥)))`
-得到 `PublicKey`。私钥不得进入代码仓库或 APK。
+得到 `PublicKey`，或直接使用 `PluginSignatureVerifier.publicKey(文本)`。私钥不得进入代码仓库或 APK。
 
 ### 4.2 每次发布
 
@@ -480,14 +487,17 @@ x2c-plugin-v2
 
 | 报错/错误码 | 原因 | 处理 |
 |---|---|---|
-| 构建：`Unsupported Activity API on a plugin Activity` | 调用了代理表外的 Activity API | 换支持的 API，或确有需要时 `getContainerActivity().xxx()` |
+| 构建：`Unsupported Activity API on a plugin Activity` | 调用了代理表外的 Activity API | 换支持的 API，或确有需要时 `X2C.frameworkActivity(activity).xxx()` |
 | 构建：`overrides ..., which the host container never forwards` | 重写了容器不转发的回调，永远不会被调用 | 删除重写，逻辑移到支持的回调 |
 | 构建：`uses resource names that do not exist` | 代码里写死的资源名在插件（及宿主 `R.txt`）中不存在 | 按提示改名；可选资源先用 `hasResource` 判断；确认无误时加入 `x2c.ignoredResourceNames` |
 | 构建：Unsupported XML / styleable / qualifier / vector | 资源超出插件模式支持范围 | 改写为支持的子集，或该页面留在宿主/普通模式 |
 | 构建：AndroidX / AppCompat / Material | 插件第一阶段不支持 | 使用 framework 组件 |
 | 构建：base class must be packaged / `@X2cPluginBase` | 父类链无法闭合 | 给共享 BaseActivity 加 `@X2cPluginBase`，或继承 `BasePluginActivity` |
+| 构建：`which stays in the host and ...` | 被复制的 BaseActivity 用到了留在宿主的非 public 类/成员，或签名含该 Base 类的宿主方法 | 按提示加入 `@X2cPluginBase(include = ...)`，或改走不涉及该 Base 的 public 宿主接口 |
+| 构建：`is a final method of the X2C runtime base class` | 业务方法与 runtime 基类的 final 方法同签名 | 改名 |
+| 构建：`Plugin dependencies are class-only` | 依赖带有 Android/Java 资源、`META-INF/services`、assets 或 so | 改为 `compileOnly` 并由宿主提供 |
 | 构建：`depends on Java 8 interface desugaring of host-owned interfaces` | 依赖了宿主接口的 default/static 方法或为其写了 lambda | 按报错在插件类中显式实现对应方法；lambda 改为显式类 |
-| 运行：上报 `x2c.activity.unsupported_api` | 工具类把插件 Activity 当真实 Activity 调用了表外 API，已改在宿主容器上执行 | 确认语义正确，或显式传 `getContainerActivity()` |
+| 运行：上报 `x2c.activity.unsupported_api` | 工具类把插件 Activity 当真实 Activity 调用了表外 API，已改在宿主容器上执行 | 确认语义正确，或显式传 `X2C.frameworkActivity(activity)` |
 | `NOT_CONFIGURED` | 配置未返回、配置未包含该插件，或宿主升级后兜底失效 | 等 `applyConfig` 返回 `READY` 再打开入口 |
 | `PENDING_RESTART` | 进程内已加载旧版本 | 正常现象，下次冷启动生效 |
 | `SIGNATURE_INVALID` | 签名与宿主公钥不匹配或描述文件被改 | 检查发布私钥/宿主公钥是否成对 |

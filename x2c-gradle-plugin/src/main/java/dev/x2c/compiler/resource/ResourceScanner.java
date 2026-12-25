@@ -21,8 +21,13 @@ final class ResourceScanner {
 
     private ResourceScanner() {}
 
-    static List<File> canonicalRoots(List<File> roots) throws IOException {
-        Map<String, File> unique = new TreeMap<>();
+    /**
+     * Plugin mode rejects duplicates, so its order is only cosmetic. Normal mode keeps the given
+     * source-set order: a later root overrides an earlier one, as in Android's resource merging.
+     */
+    static List<File> canonicalRoots(List<File> roots, boolean pluginMode) throws IOException {
+        Map<String, File> unique = pluginMode
+                ? new TreeMap<String, File>() : new java.util.LinkedHashMap<String, File>();
         for (File root : roots) {
             if (!root.exists()) continue;
             File canonical = root.getCanonicalFile();
@@ -70,13 +75,49 @@ final class ResourceScanner {
                             && !extension.equals("xml") && !BITMAP_EXTENSIONS.contains(extension)) {
                         throw failure(child, "Unsupported drawable format: " + extension);
                     }
-                    result.add(new ResourceFile(directoryName, child, extension));
+                    result.add(new ResourceFile(directoryName, child, extension, false));
                 }
             }
         }
         result.sort(Comparator.comparing((ResourceFile item) -> item.kind)
                 .thenComparing(item -> item.file.getName())
                 .thenComparing(item -> item.file.getAbsolutePath()));
+        return result;
+    }
+
+    /**
+     * Normal mode: only layouts are compiled. Values, colors and drawables stay in the AAR in every
+     * configuration, so qualified directories and formats X2C cannot compile are fine there; other
+     * resource types are left to AAPT2.
+     */
+    static List<ResourceFile> discoverHostBacked(List<File> roots) throws IOException {
+        List<ResourceFile> result = new ArrayList<>();
+        for (File root : roots) {
+            File[] directories = root.listFiles(File::isDirectory);
+            if (directories == null) throw failure(root, "Resource input is not a directory");
+            Arrays.sort(directories, Comparator.comparing(File::getName));
+            for (File directory : directories) {
+                String name = directory.getName();
+                String kind = name.contains("-") ? name.substring(0, name.indexOf('-')) : name;
+                boolean qualified = !kind.equals(name);
+                if (!ALLOWED_DIRECTORIES.contains(kind)) continue;
+                File[] children = directory.listFiles(File::isFile);
+                if (children == null) continue;
+                if (kind.equals("layout") && qualified && children.length > 0) {
+                    throw failure(directory, "Generated layouts cannot switch by configuration; "
+                            + "set x2cEnable=false for this module to use Android's own inflation");
+                }
+                Arrays.sort(children, Comparator.comparing(File::getName));
+                for (File child : children) {
+                    if (IGNORED_FILES.contains(child.getName())) continue;
+                    result.add(new ResourceFile(
+                            kind, child, extension(child.getName()), qualified));
+                }
+            }
+        }
+        // Stable: files of the same name keep the source-set order of their roots.
+        result.sort(Comparator.comparing((ResourceFile item) -> item.kind)
+                .thenComparing(item -> item.file.getName()));
         return result;
     }
 

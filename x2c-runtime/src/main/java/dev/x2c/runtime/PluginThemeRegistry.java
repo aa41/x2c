@@ -36,7 +36,24 @@ public final class PluginThemeRegistry {
             false, false, false, false, true
     };
 
+    /** Neutral container styles of the plugin runtime; 0 while it is not part of the host. */
+    private static volatile int builtInOpaqueStyle;
+    private static volatile int builtInTranslucentStyle;
+
     private PluginThemeRegistry() {}
+
+    /**
+     * Runtime integration hook: styles used for Activities without a themeKey when the host
+     * registered no default theme. Passed as IDs, so resource-name obfuscation cannot break them.
+     */
+    public static void offerBuiltInStyles(int opaque, int translucent) {
+        builtInOpaqueStyle = opaque;
+        builtInTranslucentStyle = translucent;
+    }
+
+    private static int builtInStyle(boolean translucent) {
+        return translucent ? builtInTranslucentStyle : builtInOpaqueStyle;
+    }
 
     static void initialize(Application application, PluginHostConfig config) {
         synchronized (LOCK) {
@@ -81,6 +98,11 @@ public final class PluginThemeRegistry {
     public static int resolveActivityTheme(
             String themeKey, String activityClassName, boolean translucent) {
         validateThemeKey(themeKey);
+        ResolvedCatalog current = catalog;
+        if (themeKey.isEmpty() && (current == null || !current.definesDefault())
+                && builtInStyle(translucent) != 0) {
+            return builtInStyle(translucent);
+        }
         return requireCatalog().resolve(
                 themeKey,
                 Objects.requireNonNull(activityClassName, "activityClassName"),
@@ -94,6 +116,8 @@ public final class PluginThemeRegistry {
 
     /** Prevents a delegate from changing the fixed Window profile selected before launch. */
     public static void requireRegisteredStyle(int styleResId, boolean translucent) {
+        // Its Window structure is fixed by the runtime and matches the container by construction.
+        if (styleResId != 0 && styleResId == builtInStyle(translucent)) return;
         ResolvedCatalog current = requireCatalog();
         Boolean registeredProfile = current.registeredStyleProfiles.get(Integer.valueOf(styleResId));
         if (registeredProfile == null) {
@@ -274,6 +298,11 @@ public final class PluginThemeRegistry {
                         Integer.valueOf(style.resourceId), Boolean.valueOf(style.translucent));
             }
             this.registeredStyleProfiles = Collections.unmodifiableMap(styleProfiles);
+        }
+
+        /** Also true for a default the host configured but that was rejected as unusable. */
+        boolean definesDefault() {
+            return config.defaultActivityTheme != null;
         }
 
         int resolve(String themeKey, String activityClassName, boolean translucent) {

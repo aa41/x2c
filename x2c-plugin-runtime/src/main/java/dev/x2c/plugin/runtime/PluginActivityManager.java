@@ -21,6 +21,10 @@ import java.util.Set;
 
 /** Host-owned registry, container allocator, and Activity launch entry point. */
 public final class PluginActivityManager {
+    static {
+        DeliveredPluginRoutes.register();
+    }
+
     static final String EXTRA_PLUGIN_ID = "dev.x2c.plugin.extra.PLUGIN_ID";
     static final String EXTRA_TARGET_ACTIVITY = "dev.x2c.plugin.extra.TARGET_ACTIVITY";
     static final String EXTRA_PLUGIN_INTENT = "dev.x2c.plugin.extra.PLUGIN_INTENT";

@@ -66,10 +66,10 @@ final class CompileOnlyBaseClosure {
                 Candidate candidate = new Candidate(entry.getKey(), entry.getValue(), artifact);
                 Candidate previous = candidates.putIfAbsent(entry.getKey(), candidate);
                 if (previous != null && !Arrays.equals(previous.bytes, candidate.bytes)) {
-                    throw new IllegalStateException(
-                            "Duplicate compileOnly candidate class " + candidate.className()
-                                    + " from " + previous.artifact.displayName + " and "
-                                    + artifact.displayName);
+                    // Only matters when the class is copied; host-only classes may well conflict.
+                    previous.conflict = "Duplicate compileOnly candidate class "
+                            + candidate.className() + " from " + previous.artifact.displayName
+                            + " and " + artifact.displayName;
                 }
             }
         }
@@ -112,6 +112,10 @@ final class CompileOnlyBaseClosure {
         }
         addStructuralCompanions(selected, candidates);
         if (selected.isEmpty()) return Collections.emptyList();
+        for (Candidate candidate : selected) {
+            if (candidate.conflict != null) throw new IllegalStateException(candidate.conflict);
+        }
+        validateHostBoundary(selected, candidates, packagedClasses);
 
         Map<Artifact, TreeMap<String, byte[]>> byArtifact =
                 new LinkedHashMap<Artifact, TreeMap<String, byte[]>>();
@@ -138,6 +142,85 @@ final class CompileOnlyBaseClosure {
                     artifact.displayName, "compileOnly-" + artifact.type, entry.getValue()));
         }
         return result;
+    }
+
+    /**
+     * A copied class and the host's original are different types in different ClassLoaders. The
+     * payload must not reach non-public members of classes that stayed in the host, nor call host
+     * methods whose signature mentions a copied class. Both compile and then fail on the device.
+     */
+    private static void validateHostBoundary(
+            Set<Candidate> selected, Map<String, Candidate> candidates,
+            Map<String, byte[]> packagedClasses) {
+        Set<String> copied = new HashSet<String>();
+        Map<String, ClassInfo> payload = new TreeMap<String, ClassInfo>();
+        for (Candidate candidate : selected) {
+            copied.add(candidate.info.name);
+            payload.put(candidate.info.name, candidate.info);
+        }
+        for (byte[] bytes : packagedClasses.values()) {
+            ClassInfo info = inspect(bytes);
+            payload.put(info.name, info);
+        }
+        for (ClassInfo user : payload.values()) {
+            for (MemberReference reference : user.members) {
+                Candidate host = candidates.get(reference.owner + ".class");
+                if (host == null || copied.contains(reference.owner)
+                        || isRuntimeClass(reference.owner)) {
+                    continue;
+                }
+                String problem = null;
+                if ((host.info.access & Opcodes.ACC_PUBLIC) == 0) {
+                    problem = "is not public";
+                } else {
+                    Integer access = host.info.memberAccess.get(reference.signature());
+                    if (access != null && (access & Opcodes.ACC_PUBLIC) == 0
+                            && !((access & Opcodes.ACC_PROTECTED) != 0
+                                    && inherits(user, reference.owner, payload, candidates))) {
+                        problem = "has the non-public member " + reference.name;
+                    }
+                }
+                if (problem == null) {
+                    Set<String> mentioned = new HashSet<String>();
+                    addDescriptor(mentioned, reference.descriptor);
+                    mentioned.retainAll(copied);
+                    if (!mentioned.isEmpty()) {
+                        problem = "expects the host's own " + dotted(mentioned.iterator().next())
+                                + " in " + reference.name;
+                    }
+                }
+                if (problem != null) {
+                    throw new IllegalStateException("Plugin class " + dotted(user.name) + " uses "
+                            + host.className() + ", which stays in the host and " + problem
+                            + ". Copy it into the plugin with @X2cPluginBase(include = "
+                            + host.className() + ".class), or call it through a public host "
+                            + "interface that does not mention the copied base class");
+                }
+            }
+        }
+    }
+
+    /** Protected members stay accessible to subclasses across ClassLoaders. */
+    private static boolean inherits(ClassInfo type, String ancestor,
+            Map<String, ClassInfo> payload, Map<String, Candidate> candidates) {
+        String current = type.superName;
+        Set<String> visited = new HashSet<String>();
+        while (current != null && visited.add(current)) {
+            if (current.equals(ancestor)) return true;
+            ClassInfo next = payload.get(current);
+            Candidate host = candidates.get(current + ".class");
+            current = next != null ? next.superName : host == null ? null : host.info.superName;
+        }
+        return false;
+    }
+
+    private static String dotted(String internalName) {
+        return internalName.replace('/', '.');
+    }
+
+    private static boolean isRuntimeClass(String internalName) {
+        return internalName.startsWith("dev/x2c/runtime/")
+                || internalName.startsWith("dev/x2c/plugin/");
     }
 
     private static void addStructuralCompanions(
@@ -185,7 +268,9 @@ final class CompileOnlyBaseClosure {
         Set<String> visited = new HashSet<String>();
         List<Candidate> chain = new ArrayList<Candidate>();
         boolean marked = false;
-        while (currentEntry != null && visited.add(currentEntry)) {
+        // The runtime's own component roots stay in the host and end the chain.
+        while (currentEntry != null && !isRuntimeClass(currentEntry)
+                && visited.add(currentEntry)) {
             byte[] packagedBytes = packaged.get(currentEntry);
             Candidate candidate = candidates.get(currentEntry);
             String superName;
@@ -219,7 +304,11 @@ final class CompileOnlyBaseClosure {
         String current = start.info.superName;
         Set<String> visited = new HashSet<String>();
         while (current != null && visited.add(current)) {
-            if (FRAMEWORK_ACTIVITY.equals(current)) return true;
+            if (FRAMEWORK_ACTIVITY.equals(current)
+                    || "dev/x2c/plugin/runtime/PluginActivity".equals(current)
+                    || "dev/x2c/plugin/base/BasePluginActivity".equals(current)) {
+                return true;
+            }
             byte[] packagedBytes = packaged.get(current + ".class");
             if (packagedBytes != null) {
                 current = new ClassReader(packagedBytes).getSuperName();
@@ -356,6 +445,7 @@ final class CompileOnlyBaseClosure {
                 int version, int access, String name, String signature,
                 String superName, String[] interfaces) {
             info.name = name;
+            info.access = access;
             info.superName = superName;
             addInternal(info.references, superName);
             if (interfaces != null) {
@@ -440,6 +530,7 @@ final class CompileOnlyBaseClosure {
 
         @Override public FieldVisitor visitField(
                 int access, String name, String descriptor, String signature, Object value) {
+            info.memberAccess.put(name + descriptor, access);
             addDescriptor(info.references, descriptor);
             addSignature(info.references, signature, true);
             addConstant(info.references, value);
@@ -461,6 +552,7 @@ final class CompileOnlyBaseClosure {
         @Override public MethodVisitor visitMethod(
                 int access, String name, String descriptor, String signature,
                 String[] exceptions) {
+            info.memberAccess.put(name + descriptor, access);
             addDescriptor(info.references, descriptor);
             addSignature(info.references, signature, false);
             if (exceptions != null) {
@@ -501,6 +593,7 @@ final class CompileOnlyBaseClosure {
 
                 @Override public void visitFieldInsn(
                         int opcode, String owner, String name, String descriptor) {
+                    info.members.add(new MemberReference(owner, name, descriptor));
                     addInternal(info.references, owner);
                     addDescriptor(info.references, descriptor);
                 }
@@ -508,6 +601,7 @@ final class CompileOnlyBaseClosure {
                 @Override public void visitMethodInsn(
                         int opcode, String owner, String name, String descriptor,
                         boolean isInterface) {
+                    info.members.add(new MemberReference(owner, name, descriptor));
                     addInternal(info.references, owner);
                     addDescriptor(info.references, descriptor);
                 }
@@ -519,6 +613,11 @@ final class CompileOnlyBaseClosure {
                     addConstant(info.references, bootstrapMethodHandle);
                     if (bootstrapMethodArguments != null) {
                         for (Object value : bootstrapMethodArguments) {
+                            if (value instanceof Handle) {
+                                Handle handle = (Handle) value;
+                                info.members.add(new MemberReference(
+                                        handle.getOwner(), handle.getName(), handle.getDesc()));
+                            }
                             addConstant(info.references, value);
                         }
                     }
@@ -659,7 +758,8 @@ final class CompileOnlyBaseClosure {
 
     private static String displayName(File file) {
         Path path = file.toPath().toAbsolutePath().normalize();
-        for (int index = 1; index < path.getNameCount(); index++) {
+        // The innermost build directory belongs to the module; a checkout may live below another.
+        for (int index = path.getNameCount() - 1; index > 0; index--) {
             if ("build".equals(path.getName(index).toString())) {
                 return path.getName(index - 1) + "/" + file.getName();
             }
@@ -702,6 +802,8 @@ final class CompileOnlyBaseClosure {
         final byte[] bytes;
         final Artifact artifact;
         final ClassInfo info;
+        /** Set when another artifact holds a different class of the same name. */
+        String conflict;
 
         Candidate(String entry, byte[] bytes, Artifact artifact) {
             this.entry = entry;
@@ -715,7 +817,27 @@ final class CompileOnlyBaseClosure {
         }
     }
 
+    private static final class MemberReference {
+        final String owner;
+        final String name;
+        final String descriptor;
+
+        MemberReference(String owner, String name, String descriptor) {
+            this.owner = owner;
+            this.name = name;
+            this.descriptor = descriptor;
+        }
+
+        String signature() {
+            return name + descriptor;
+        }
+    }
+
     private static final class ClassInfo {
+        int access;
+        /** Declared fields and methods, keyed by name + descriptor. */
+        final Map<String, Integer> memberAccess = new java.util.HashMap<String, Integer>();
+        final List<MemberReference> members = new ArrayList<MemberReference>();
         String name;
         String superName;
         String nestHost;

@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.TreeMap;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -46,8 +47,9 @@ final class ValuesResourceParser {
             String name = requireResourceName(source.file, element);
             switch (type) {
                 case "string":
-                    rejectAttributes(source.file, element, setOf("name", "translatable"));
+                    rejectAttributes(source.file, element, setOf("name", "translatable", "formatted"));
                     rejectChildElements(source.file, element);
+                    if (parseAlias(source.file, element, "string", name, model)) break;
                     putUnique(model.strings, name,
                             decodeAndroidString(source.file, element.getTextContent()),
                             source.file, "string");
@@ -56,11 +58,13 @@ final class ValuesResourceParser {
                     rejectAttributes(source.file, element, setOf("name"));
                     rejectChildElements(source.file, element);
                     registerColorName(model, name, "scalar", source.file);
+                    if (parseAlias(source.file, element, "color", name, model)) break;
                     putUnique(model.colors, name, parseColor(source.file, element.getTextContent()), source.file, "color");
                     break;
                 case "bool":
                     rejectAttributes(source.file, element, setOf("name"));
                     rejectChildElements(source.file, element);
+                    if (parseAlias(source.file, element, "bool", name, model)) break;
                     String value = element.getTextContent().trim();
                     if (!value.equals("true") && !value.equals("false")) {
                         throw fail(source.file, "bool " + name + " must be true or false");
@@ -70,6 +74,7 @@ final class ValuesResourceParser {
                 case "integer":
                     rejectAttributes(source.file, element, setOf("name"));
                     rejectChildElements(source.file, element);
+                    if (parseAlias(source.file, element, "integer", name, model)) break;
                     try {
                         putUnique(model.integers, name, Integer.valueOf(element.getTextContent().trim()), source.file, "integer");
                     } catch (NumberFormatException error) {
@@ -79,6 +84,7 @@ final class ValuesResourceParser {
                 case "dimen":
                     rejectAttributes(source.file, element, setOf("name"));
                     rejectChildElements(source.file, element);
+                    if (parseAlias(source.file, element, "dimen", name, model)) break;
                     putUnique(model.dimens, name, parseDimension(source.file, element.getTextContent()), source.file, "dimen");
                     break;
                 case "item":
@@ -110,6 +116,113 @@ final class ValuesResourceParser {
                     // Preserve normal-AAR-only values through AAPT2 without pretending X2C can
                     // expose them from the generated resource provider.
                     break;
+            }
+        }
+    }
+
+    /** AAPT2 reads such text as a reference instead of literal characters. */
+    private static final Pattern REFERENCE = Pattern.compile(
+            "@[+*]?(?:[A-Za-z_][A-Za-z0-9_.]*:)?[a-z][a-z-]*/\\S+|@(?:null|empty)"
+                    + "|\\?(?:[A-Za-z_][A-Za-z0-9_.]*:)?attr/\\S+");
+
+    /** Records {@code <type name="a">@type/b</type>}; false when the element holds a value. */
+    private static boolean parseAlias(
+            File file, Element element, String type, String name, Model model) {
+        String text = element.getTextContent().trim();
+        if (!REFERENCE.matcher(text).matches()) return false;
+        if (!text.startsWith("@" + type + '/')) {
+            throw fail(file, "<" + type + " name=\"" + name + "\"> may only refer to another @" + type
+                    + "/ resource of this module, got: " + text);
+        }
+        putUnique(model.valueAliases, type + '/' + name,
+                new ValueAlias(file, referenceName(text, type)), file, type);
+        return true;
+    }
+
+    /** Copies the value behind every alias, so later stages only see plain values. */
+    static void resolveAliases(Model model) {
+        for (Map.Entry<String, ValueAlias> alias : model.valueAliases.entrySet()) {
+            String type = alias.getKey().substring(0, alias.getKey().indexOf('/'));
+            String name = alias.getKey().substring(type.length() + 1);
+            Set<String> visited = new java.util.LinkedHashSet<>();
+            String target = name;
+            ValueAlias next = alias.getValue();
+            while (next != null) {
+                if (!visited.add(target)) {
+                    throw fail(alias.getValue().file, "Cyclic @" + type + " reference: " + visited);
+                }
+                target = next.target;
+                next = model.valueAliases.get(type + '/' + target);
+            }
+            copyValue(valuesOf(model, type), name, target, type, alias.getValue().file);
+        }
+    }
+
+    private static <T> void copyValue(
+            Map<String, T> values, String name, String target, String type, File file) {
+        T value = values.get(target);
+        if (value == null) {
+            throw fail(file, "@" + type + '/' + name + " refers to unknown @" + type + '/' + target);
+        }
+        putUnique(values, name, value, file, type);
+    }
+
+    private static Map<String, ?> valuesOf(Model model, String type) {
+        switch (type) {
+            case "string": return model.strings;
+            case "color": return model.colors;
+            case "bool": return model.bools;
+            case "integer": return model.integers;
+            case "dimen": return model.dimens;
+            default: throw new IllegalStateException("Unhandled X2C compiler case: " + type);
+        }
+    }
+
+    /**
+     * Normal mode: values stay in the AAR and are read through Android Resources, which applies host
+     * overrides, locales and night mode. Only the declared names matter, so every construct AAPT2
+     * accepts is accepted here and a name may repeat across qualifiers and source sets.
+     */
+    static void collectValueNames(ResourceFile source, Model model) {
+        Element root = parseXml(source.file).getDocumentElement();
+        requireTag(source.file, root, "resources");
+        for (Element element : childElements(root)) {
+            String type = element.getTagName();
+            if (type.equals("style")) {
+                // Only unqualified styles are inlined; a repeated one is replaced by the later root.
+                if (!source.qualified) {
+                    model.styles.remove(element.getAttribute("name").trim());
+                    parseStyle(source, element, model);
+                }
+                continue;
+            }
+            if (type.equals("item")) type = element.getAttribute("type");
+            String name = element.getAttribute("name");
+            if (!name.matches("[A-Za-z_][A-Za-z0-9_]*")) continue;
+            switch (type) {
+                case "string": model.strings.putIfAbsent(name, ""); break;
+                case "bool": model.bools.putIfAbsent(name, false); break;
+                case "integer": model.integers.putIfAbsent(name, 0); break;
+                case "dimen": model.dimens.putIfAbsent(name, new Dimension("0", "px")); break;
+                case "fraction": model.fractions.putIfAbsent(name, new Fraction("0", false)); break;
+                case "id": model.declaredIds.add(name); break;
+                case "color":
+                    model.colors.putIfAbsent(name, 0);
+                    model.colorKinds.putIfAbsent(name, "scalar");
+                    break;
+                case "drawable":
+                    model.drawableKinds.putIfAbsent(name, "host");
+                    model.declaredDrawables.add(name);
+                    break;
+                case "array":
+                case "string-array":
+                case "integer-array":
+                    model.typedArrays.putIfAbsent(name, java.util.Collections.<TypedValueItem>emptyList());
+                    break;
+                case "plurals":
+                    model.plurals.putIfAbsent(name, java.util.Collections.singletonMap("other", ""));
+                    break;
+                default: break;
             }
         }
     }

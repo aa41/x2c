@@ -31,13 +31,13 @@ final class GeneratedSourceWriter {
         Path packageDirectory = output.resolve(packageName.replace('.', File.separatorChar));
         Files.createDirectories(packageDirectory);
         write(packageDirectory.resolve("R2.java"), generateR2(packageName, model, pluginMode));
-        if (hasValues(model)) {
+        if (pluginMode && hasValues(model)) {
             write(packageDirectory.resolve("X2cValues.java"), generateValues(packageName, model));
         }
-        if (!model.colorSelectors.isEmpty()) {
+        if (pluginMode && !model.colorSelectors.isEmpty()) {
             write(packageDirectory.resolve("X2cColorStateLists.java"), generateColorStateLists(packageName, model));
         }
-        if (hasSynchronousDrawables(model)) {
+        if (pluginMode && hasSynchronousDrawables(model)) {
             write(packageDirectory.resolve("X2cDrawables.java"),
                     generateDrawables(packageName, model, pluginMode));
         }

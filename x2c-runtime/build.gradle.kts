@@ -18,6 +18,8 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 dependencies {
+    // X2cRouter shares the route syntax; dual-mode modules also need the component annotations.
+    api(project(":x2c-plugin-api"))
     compileOnly(files(androidJar))
     testImplementation("junit:junit:4.13.2")
 }

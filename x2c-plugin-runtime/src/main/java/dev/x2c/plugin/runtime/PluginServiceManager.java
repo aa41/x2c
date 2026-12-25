@@ -118,8 +118,30 @@ public final class PluginServiceManager {
             String serviceClassName,
             Intent pluginIntent,
             ServiceConnection connection,
-            int flags,
-            Executor executor) {
+            final int flags,
+            final Executor executor) {
+        return bindService(context, pluginId, serviceClassName, pluginIntent, connection,
+                new Binding() {
+                    @Override public boolean bind(
+                            Context host, Intent routed, ServiceConnection wrapper) {
+                        return executor == null ? host.bindService(routed, wrapper, flags)
+                                : bindWithExecutor(host, routed, flags, executor, wrapper);
+                    }
+                });
+    }
+
+    /** The Context.bindService overload that performs a routed bind. */
+    interface Binding {
+        boolean bind(Context context, Intent routed, ServiceConnection connection);
+    }
+
+    static boolean bindService(
+            Context context,
+            String pluginId,
+            String serviceClassName,
+            Intent pluginIntent,
+            ServiceConnection connection,
+            Binding binding) {
         if (context == null || connection == null) {
             X2cSafety.misuse("PluginServiceManager.bindService", "context or connection is null");
             return false;
@@ -150,8 +172,7 @@ public final class PluginServiceManager {
         Intent routed = containerIntent(context, slot, pluginId, serviceClassName, pluginIntent);
         boolean bound = false;
         try {
-            bound = executor == null ? context.bindService(routed, wrapper, flags)
-                    : bindWithExecutor(context, routed, flags, executor, wrapper);
+            bound = binding.bind(context, routed, wrapper);
             return bound;
         } finally {
             if (!bound) {

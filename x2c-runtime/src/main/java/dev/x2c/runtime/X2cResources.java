@@ -292,6 +292,41 @@ public final class X2cResources {
         }
     }
 
+    /** {@link #getQuantityString(String, int, Object...)}. */
+    public String plural(String name, int count, Object... arguments) {
+        return getQuantityString(name, count, arguments);
+    }
+
+    /** Like {@code Resources.getQuantityText}: {@code count} selects the plural form. */
+    public CharSequence getQuantityText(String name, int count) {
+        if (!(provider instanceof SystemX2cResourceProvider)) {
+            return getQuantityText(name, X2cQuantity.forCount(null, count));
+        }
+        try {
+            return ((SystemX2cResourceProvider) provider).getQuantityText(name, count);
+        } catch (RuntimeException problem) {
+            missing("plurals", name, problem);
+            return "";
+        }
+    }
+
+    /**
+     * Like {@code Resources.getQuantityString}: {@code count} selects the plural form for the current
+     * locale and is not a format argument itself, so {@code "%d items"} needs
+     * {@code getQuantityString("items", count, count)}.
+     */
+    public String getQuantityString(String name, int count, Object... arguments) {
+        if (!(provider instanceof SystemX2cResourceProvider)) {
+            return getQuantityString(name, X2cQuantity.forCount(null, count), arguments);
+        }
+        try {
+            return ((SystemX2cResourceProvider) provider).getQuantityString(name, count, arguments);
+        } catch (RuntimeException problem) {
+            missing("plurals", name, problem);
+            return "";
+        }
+    }
+
     public Drawable drawable(Context context, String name) {
         return getDrawable(context, name);
     }
@@ -328,8 +363,15 @@ public final class X2cResources {
                 return;
             }
             if (listener == null) listener = ImageLoadAdapter.NONE;
-            ImageAsset asset = image(name);
             X2cImages.cancel(target);
+            ImageAsset asset;
+            try {
+                asset = image(name);
+            } catch (RuntimeException unknown) {
+                // Reported by image(); the outcome matches X2cImages.load in generated modules.
+                listener.onFailure(X2cImages.unknown(moduleName, name), unknown);
+                return;
+            }
             listener.onStart(asset);
             Drawable drawable;
             try {

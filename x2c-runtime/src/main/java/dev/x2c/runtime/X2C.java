@@ -182,6 +182,21 @@ public final class X2C {
         return (Application) contextOrBind(null, "X2C.hostApplication");
     }
 
+    /**
+     * The Activity Android itself knows: the host container of a plugin Activity, any other Activity
+     * unchanged. Use it wherever a real framework Activity is required (host SDK wrappers, APIs the
+     * plugin Activity does not proxy); the same source works in plugin and normal builds.
+     */
+    public static Activity frameworkActivity(Activity activity) {
+        if (!(activity instanceof X2cActivityLifecycle.ContainedActivity)) return activity;
+        try {
+            return ((X2cActivityLifecycle.ContainedActivity) activity).getContainerActivity();
+        } catch (IllegalStateException notAttached) {
+            X2cSafety.misuse("X2C.frameworkActivity", notAttached);
+            return activity;
+        }
+    }
+
     /** Observes native Activities unchanged and plugin containers as their business delegates. */
     public static void registerActivityLifecycleCallbacks(
             Application.ActivityLifecycleCallbacks callback) {
@@ -417,12 +432,17 @@ public final class X2C {
         return new PluginFirstX2cResourceProvider(boundContext(), plugin);
     }
 
+    /**
+     * Called by generated normal-mode modules: values and drawables of a normal AAR stay in the host
+     * resource table and are read with {@code context}'s configuration and theme.
+     */
+    public static X2cResourceProvider hostResourceProvider(Context context) {
+        return new SystemX2cResourceProvider(context);
+    }
+
     /** Clears cached host name lookups, for example after installing a dynamic feature split. */
     public static void invalidatePluginResourceCaches() {
-        SystemX2cResourceProvider system = systemResourceProvider;
-        if (system != null) {
-            system.clearIdentifierCache();
-        }
+        SystemX2cResourceProvider.clearIdentifierCache();
         synchronized (LOCK) {
             for (X2cResourceProvider provider : RESOURCE_PROVIDERS.values()) {
                 if (provider instanceof PluginFirstX2cResourceProvider) {

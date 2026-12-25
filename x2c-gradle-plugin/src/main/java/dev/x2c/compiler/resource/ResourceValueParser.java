@@ -228,6 +228,12 @@ final class ResourceValueParser {
         }
         if (value.startsWith("@color/")) {
             String reference = referenceName(value, "color");
+            if ("selector".equals(model.colorKinds.get(reference))) {
+                // As a plain color Android uses the default state; as a drawable it needs API 29.
+                if (colorOnly) return;
+                throw fail(file, "A color selector cannot be a background or foreground before "
+                        + "Android 10; use a drawable <selector> with <shape> items: " + value);
+            }
             if (!model.colors.containsKey(reference)
                     && !model.hostResources.use("color", reference)) {
                 throw fail(file, "Unknown color reference: " + value);
@@ -268,7 +274,7 @@ final class ResourceValueParser {
         if (value.startsWith("@drawable/")) {
             resolveGeneratedDrawable(file, value, model);
         } else {
-            resolveColor(file, value, model);
+            resolveColorOrDrawable(file, value, model, false);
         }
     }
 
@@ -280,7 +286,7 @@ final class ResourceValueParser {
         String reference = referenceName(value, "drawable");
         String kind = model.drawableKinds.get(reference);
         if (kind != null) {
-            if (kind.equals("bitmap")) {
+            if (kind.equals("bitmap") && model.pluginMode) {
                 throw fail(file, "Expected a synchronous generated drawable, got: " + value);
             }
             return;
@@ -315,8 +321,9 @@ final class ResourceValueParser {
 
     static void resolveBitmapDrawable(File file, String value, Model model) {
         String reference = referenceName(value, "drawable");
-        if (!model.bitmaps.containsKey(reference)) {
-            throw fail(file, "Expected a CDN bitmap drawable, got: " + value);
+        if (model.pluginMode ? !model.bitmaps.containsKey(reference)
+                : !model.drawableKinds.containsKey(reference)) {
+            throw fail(file, "Expected a bitmap drawable of this module, got: " + value);
         }
     }
 
@@ -498,7 +505,8 @@ final class ResourceValueParser {
             return;
         }
         try {
-            Integer.decode(value);
+            if (value.startsWith("0x") || value.startsWith("0X")) Integer.decode(value);
+            else Integer.parseInt(value);
             return;
         } catch (NumberFormatException ignored) {
             // Continue with the named Android flag allowlist.
@@ -540,9 +548,6 @@ final class ResourceValueParser {
 
     static void validateIdReference(File file, String value, Model model) {
         IdReference id = parseIdReference(file, value);
-        if (id.kind == IdKind.DECLARE) {
-            throw fail(file, "ID relation attributes must reference an existing @id, got: " + value);
-        }
         if (id.kind == IdKind.LOCAL && !model.declaredIds.contains(id.name)) {
             throw fail(file, "Unknown ID reference: " + value);
         }
@@ -577,7 +582,7 @@ final class ResourceValueParser {
     static String referenceName(String value, String type) {
         String prefix = "@" + type + "/";
         if (!value.startsWith(prefix)) {
-            throw new ResourceCompilationException("Expected " + prefix + " reference, got: " + value);
+            throw new ResourceCompilationException("Expected a " + prefix + "name reference, got: " + value);
         }
         String name = value.substring(prefix.length());
         validateResourceName(name, null);

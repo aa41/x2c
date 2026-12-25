@@ -17,6 +17,7 @@ final class ResourceProviderSourceGenerator {
         out.line("import dev.x2c.runtime.X2cQuantity;");
         out.line("import dev.x2c.runtime.X2cResourceProvider;");
         if (!pluginMode) {
+            out.line("import dev.x2c.runtime.X2C;");
             out.line("import java.util.Objects;");
             out.line("import java.util.concurrent.ConcurrentHashMap;");
             out.line("import java.util.concurrent.ConcurrentMap;");
@@ -26,27 +27,33 @@ final class ResourceProviderSourceGenerator {
 
         if (!pluginMode) {
             out.line("private final Context context;");
+            out.line("private final X2cResourceProvider host;");
             out.line("private final ConcurrentMap<String, Integer> identifiers = new ConcurrentHashMap<String, Integer>();");
             out.blank();
             out.open("X2cResourceProviderImpl(Context context)");
             out.line("Context application = Objects.requireNonNull(context, \"context\").getApplicationContext();");
             out.line("this.context = application == null ? context : application;");
+            out.line("this.host = X2C.hostResourceProvider(this.context);");
             out.close();
         }
 
         generateIdentifier(out, model, pluginMode);
-        generateDesugaredDefaultBridges(out);
-        generateStrings(out, model);
-        generateColors(out, model);
-        generateBooleans(out, model);
-        generateIntegers(out, model);
-        generateDimensions(out, model);
-        generateFractions(out, model);
-        generateStringArrays(out, model);
-        generateIntegerArrays(out, model);
-        generateTypedArrays(out, model);
-        generatePlurals(out, model);
-        generateDrawables(out, model, pluginMode);
+        if (pluginMode) {
+            generateDesugaredDefaultBridges(out);
+            generateStrings(out, model);
+            generateColors(out, model);
+            generateBooleans(out, model);
+            generateIntegers(out, model);
+            generateDimensions(out, model);
+            generateFractions(out, model);
+            generateStringArrays(out, model);
+            generateIntegerArrays(out, model);
+            generateTypedArrays(out, model);
+            generatePlurals(out, model);
+            generateDrawables(out, model);
+        } else {
+            generateHostDelegates(out);
+        }
 
         out.blank();
         out.open("private static IllegalArgumentException unknown(String type, String name)");
@@ -118,6 +125,54 @@ final class ResourceProviderSourceGenerator {
         out.close();
     }
 
+    /**
+     * Normal mode: the merged host resource table owns every value, so app overrides, qualifiers and
+     * styled text behave as in any other AAR. Only undeclared names are rejected here.
+     */
+    private static void generateHostDelegates(JavaSource out) {
+        String[][] methods = {
+            {"CharSequence", "getText", "string", "String name", "name"},
+            {"String", "getString", "string", "String name, Object... arguments", "name, arguments"},
+            {"int", "getColor", "color", "String name", "name"},
+            {"ColorStateList", "getColorStateList", "color", "String name", "name"},
+            {"boolean", "getBoolean", "bool", "String name", "name"},
+            {"int", "getInteger", "integer", "String name", "name"},
+            {"float", "getDimension", "dimen", "Context context, String name", "context, name"},
+            {"int", "getDimensionPixelOffset", "dimen", "Context context, String name", "context, name"},
+            {"int", "getDimensionPixelSize", "dimen", "Context context, String name", "context, name"},
+            {"float", "getFraction", "fraction", "String name, float base, float parentBase",
+                    "name, base, parentBase"},
+            {"String[]", "getStringArray", "array", "String name", "name"},
+            {"CharSequence[]", "getTextArray", "array", "String name", "name"},
+            {"int[]", "getIntegerArray", "array", "String name", "name"},
+            {"int[]", "getIntArray", "array", "String name", "name"},
+            {"Object[]", "getArray", "array", "Context context, String name", "context, name"},
+            {"String", "getPlural", "plurals", "String name, X2cQuantity quantity, Object... arguments",
+                    "name, quantity, arguments"},
+            {"CharSequence", "getQuantityText", "plurals", "String name, X2cQuantity quantity",
+                    "name, quantity"},
+            {"String", "getQuantityString", "plurals",
+                    "String name, X2cQuantity quantity, Object... arguments",
+                    "name, quantity, arguments"},
+            {"Drawable", "getDrawable", "drawable", "Context context, String name", "context, name"},
+        };
+        for (String[] method : methods) {
+            out.blank();
+            out.line("@Override");
+            out.open("public " + method[0] + " " + method[1] + "(" + method[3] + ")");
+            out.line("requireDeclared(\"" + method[2] + "\", name);");
+            out.line("return host." + method[1] + "(" + method[4] + ");");
+            out.close();
+        }
+    }
+
+    private static java.util.TreeMap<String, String> cases(
+            Iterable<String> names, java.util.function.Function<String, String> statement) {
+        java.util.TreeMap<String, String> cases = new java.util.TreeMap<String, String>();
+        for (String name : names) cases.put(name, statement.apply(name));
+        return cases;
+    }
+
     private static void generateIdentifier(JavaSource out, Model model, boolean pluginMode) {
         out.blank();
         out.line("@Override");
@@ -148,17 +203,11 @@ final class ResourceProviderSourceGenerator {
             out.line("}");
             out.close();
             for (Map.Entry<String, Map<String, Integer>> type : model.r2Ids.entrySet()) {
+                String method = "requireDeclared_" + javaName(type.getKey());
                 out.blank();
-                out.open("private static void requireDeclared_" + javaName(type.getKey()) + "(String name)");
-                out.line("switch (name) {");
-                out.indent();
-                for (String name : type.getValue().keySet()) {
-                    out.line("case " + javaString(name) + ": return;");
-                }
-                out.line("default: throw unknown(" + javaString(type.getKey()) + ", name);");
-                out.unindent();
-                out.line("}");
-                out.close();
+                out.nameSwitch("private static void " + method + "(String name)", method, "void",
+                        "String name", "name", cases(type.getValue().keySet(), name -> "return;"),
+                        "throw unknown(" + javaString(type.getKey()) + ", name);");
             }
             return;
         }
@@ -172,38 +221,24 @@ final class ResourceProviderSourceGenerator {
         out.line("}");
         out.close();
         for (Map.Entry<String, Map<String, Integer>> type : model.r2Ids.entrySet()) {
+            String method = "identifier_" + javaName(type.getKey());
             out.blank();
-            out.open("private static int identifier_" + javaName(type.getKey()) + "(String name)");
-            out.line("switch (name) {");
-            out.indent();
-            for (String name : type.getValue().keySet()) {
-                out.line("case " + javaString(name) + ": return R2." + type.getKey() + "." + javaName(name) + ";");
-            }
-            out.line("default: throw unknown(" + javaString(type.getKey()) + ", name);");
-            out.unindent();
-            out.line("}");
-            out.close();
+            out.nameSwitch("private static int " + method + "(String name)", method, "int",
+                    "String name", "name", cases(type.getValue().keySet(),
+                            name -> "return R2." + type.getKey() + "." + javaName(name) + ";"),
+                    "throw unknown(" + javaString(type.getKey()) + ", name);");
         }
     }
 
     private static void generateStrings(JavaSource out, Model model) {
-        out.blank();
-        out.line("@Override");
-        out.open("public String getString(String name, Object... arguments)");
-        out.line("switch (name) {");
-        out.indent();
-        for (Map.Entry<String, String> item : model.strings.entrySet()) {
-            String field = "X2cValues.Strings." + javaName(item.getKey());
-            String value = containsFormatSpecifier(item.getValue())
-                    ? "arguments.length == 0 ? " + field + " : X2cValues.Strings.format_"
-                            + javaName(item.getKey()) + "(arguments)"
-                    : field;
-            out.line("case " + javaString(item.getKey()) + ": return " + value + ";");
-        }
-        out.line("default: throw unknown(\"string\", name);");
-        out.unindent();
-        out.line("}");
-        out.close();
+        lookup(out, "String", "getString", "String name, Object... arguments", "name, arguments",
+                "string", cases(model.strings.keySet(), name -> {
+                    String field = "X2cValues.Strings." + javaName(name);
+                    return containsFormatSpecifier(model.strings.get(name))
+                            ? "return arguments.length == 0 ? " + field + " : X2cValues.Strings.format_"
+                                    + javaName(name) + "(arguments);"
+                            : "return " + field + ";";
+                }));
     }
 
     private static void generateColors(JavaSource out, Model model) {
@@ -212,168 +247,77 @@ final class ResourceProviderSourceGenerator {
         out.open("public int getColor(String name)");
         out.line("return getColorStateList(name).getDefaultColor();");
         out.close();
-        out.blank();
-        out.line("@Override");
-        out.open("public ColorStateList getColorStateList(String name)");
-        out.line("switch (name) {");
-        out.indent();
-        for (Map.Entry<String, String> item : model.colorKinds.entrySet()) {
-            String expression = "selector".equals(item.getValue())
-                    ? "X2cColorStateLists." + javaName(item.getKey()) + "()"
-                    : "ColorStateList.valueOf(X2cValues.Colors." + javaName(item.getKey()) + ")";
-            out.line("case " + javaString(item.getKey()) + ": return " + expression + ";");
-        }
-        out.line("default: throw unknown(\"color\", name);");
-        out.unindent();
-        out.line("}");
-        out.close();
+        lookup(out, "ColorStateList", "getColorStateList", "String name", "name", "color",
+                cases(model.colorKinds.keySet(), name -> "selector".equals(model.colorKinds.get(name))
+                        ? "return X2cColorStateLists." + javaName(name) + "();"
+                        : "return ColorStateList.valueOf(X2cValues.Colors." + javaName(name) + ");"));
     }
 
     private static void generateBooleans(JavaSource out, Model model) {
-        out.blank();
-        out.line("@Override");
-        out.open("public boolean getBoolean(String name)");
-        out.line("switch (name) {");
-        out.indent();
-        for (String name : model.bools.keySet()) {
-            out.line("case " + javaString(name) + ": return X2cValues.Bools." + javaName(name) + ";");
-        }
-        out.line("default: throw unknown(\"bool\", name);");
-        out.unindent();
-        out.line("}");
-        out.close();
+        lookup(out, "boolean", "getBoolean", "String name", "name", "bool",
+                cases(model.bools.keySet(), name -> "return X2cValues.Bools." + javaName(name) + ";"));
     }
 
     private static void generateIntegers(JavaSource out, Model model) {
-        out.blank();
-        out.line("@Override");
-        out.open("public int getInteger(String name)");
-        out.line("switch (name) {");
-        out.indent();
-        for (String name : model.integers.keySet()) {
-            out.line("case " + javaString(name) + ": return X2cValues.Integers." + javaName(name) + ";");
-        }
-        out.line("default: throw unknown(\"integer\", name);");
-        out.unindent();
-        out.line("}");
-        out.close();
+        lookup(out, "int", "getInteger", "String name", "name", "integer",
+                cases(model.integers.keySet(),
+                        name -> "return X2cValues.Integers." + javaName(name) + ";"));
     }
 
     private static void generateDimensions(JavaSource out, Model model) {
-        out.blank();
-        out.line("@Override");
-        out.open("public float getDimension(Context context, String name)");
-        out.line("switch (name) {");
-        out.indent();
-        for (String name : model.dimens.keySet()) {
-            out.line("case " + javaString(name) + ": return X2cValues.Dimens." + javaName(name) + "(context);");
-        }
-        out.line("default: throw unknown(\"dimen\", name);");
-        out.unindent();
-        out.line("}");
-        out.close();
+        lookup(out, "float", "getDimension", "Context context, String name", "context, name", "dimen",
+                cases(model.dimens.keySet(),
+                        name -> "return X2cValues.Dimens." + javaName(name) + "(context);"));
     }
 
     private static void generateFractions(JavaSource out, Model model) {
-        out.blank();
-        out.line("@Override");
-        out.open("public float getFraction(String name, float base, float parentBase)");
-        out.line("switch (name) {");
-        out.indent();
-        for (String name : model.fractions.keySet()) {
-            out.line("case " + javaString(name) + ": return X2cValues.Fractions." + javaName(name)
-                    + "(base, parentBase);");
-        }
-        out.line("default: throw unknown(\"fraction\", name);");
-        out.unindent();
-        out.line("}");
-        out.close();
+        lookup(out, "float", "getFraction", "String name, float base, float parentBase",
+                "name, base, parentBase", "fraction", cases(model.fractions.keySet(),
+                        name -> "return X2cValues.Fractions." + javaName(name) + "(base, parentBase);"));
     }
 
     private static void generateStringArrays(JavaSource out, Model model) {
-        out.blank();
-        out.line("@Override");
-        out.open("public String[] getStringArray(String name)");
-        out.line("switch (name) {");
-        out.indent();
-        for (String name : model.stringArrays.keySet()) {
-            out.line("case " + javaString(name) + ": return X2cValues.StringArrays." + javaName(name) + "();");
-        }
-        out.line("default: throw unknown(\"string-array\", name);");
-        out.unindent();
-        out.line("}");
-        out.close();
+        lookup(out, "String[]", "getStringArray", "String name", "name", "string-array",
+                cases(model.stringArrays.keySet(),
+                        name -> "return X2cValues.StringArrays." + javaName(name) + "();"));
     }
 
     private static void generateIntegerArrays(JavaSource out, Model model) {
-        out.blank();
-        out.line("@Override");
-        out.open("public int[] getIntegerArray(String name)");
-        out.line("switch (name) {");
-        out.indent();
-        for (String name : model.integerArrays.keySet()) {
-            out.line("case " + javaString(name) + ": return X2cValues.IntegerArrays." + javaName(name) + "();");
-        }
-        out.line("default: throw unknown(\"integer-array\", name);");
-        out.unindent();
-        out.line("}");
-        out.close();
+        lookup(out, "int[]", "getIntegerArray", "String name", "name", "integer-array",
+                cases(model.integerArrays.keySet(),
+                        name -> "return X2cValues.IntegerArrays." + javaName(name) + "();"));
     }
 
     private static void generateTypedArrays(JavaSource out, Model model) {
-        out.blank();
-        out.line("@Override");
-        out.open("public Object[] getArray(Context context, String name)");
-        out.line("switch (name) {");
-        out.indent();
-        for (String name : model.typedArrays.keySet()) {
-            out.line("case " + javaString(name) + ": return X2cValues.TypedArrays." + javaName(name) + "(context);");
-        }
-        out.line("default: throw unknown(\"array\", name);");
-        out.unindent();
-        out.line("}");
-        out.close();
+        lookup(out, "Object[]", "getArray", "Context context, String name", "context, name", "array",
+                cases(model.typedArrays.keySet(),
+                        name -> "return X2cValues.TypedArrays." + javaName(name) + "(context);"));
     }
 
     private static void generatePlurals(JavaSource out, Model model) {
-        out.blank();
-        out.line("@Override");
-        out.open("public String getPlural(String name, X2cQuantity quantity, Object... arguments)");
-        if (!model.plurals.isEmpty()) {
-            out.line("X2cValues.Quantity generatedQuantity = X2cValues.Quantity.valueOf(quantity.name());");
-        }
-        out.line("switch (name) {");
-        out.indent();
-        for (String name : model.plurals.keySet()) {
-            out.line("case " + javaString(name) + ": return X2cValues.Plurals." + javaName(name)
-                    + "(generatedQuantity, arguments);");
-        }
-        out.line("default: throw unknown(\"plurals\", name);");
-        out.unindent();
-        out.line("}");
-        out.close();
+        lookup(out, "String", "getPlural", "String name, X2cQuantity quantity, Object... arguments",
+                "name, quantity, arguments", "plurals", cases(model.plurals.keySet(),
+                        name -> "return X2cValues.Plurals." + javaName(name)
+                                + "(X2cValues.Quantity.valueOf(quantity.name()), arguments);"));
     }
 
-    private static void generateDrawables(JavaSource out, Model model, boolean pluginMode) {
-        out.blank();
-        out.line("@Override");
-        out.open("public Drawable getDrawable(Context context, String name)");
-        out.line("switch (name) {");
-        out.indent();
+    private static void generateDrawables(JavaSource out, Model model) {
+        java.util.TreeMap<String, String> cases = new java.util.TreeMap<String, String>();
         for (Map.Entry<String, String> item : model.drawableKinds.entrySet()) {
-            if ("bitmap".equals(item.getValue()) && !pluginMode) {
-                out.line("case " + javaString(item.getKey())
-                        + ": return context.getResources().getDrawable(getIdentifier(\"drawable\", name), context.getTheme());");
-            } else if (!"bitmap".equals(item.getValue())) {
-                out.line("case " + javaString(item.getKey()) + ": return X2cDrawables."
-                        + javaName(item.getKey()) + "(context);");
+            if (!"bitmap".equals(item.getValue())) {
+                cases.put(item.getKey(),
+                        "return X2cDrawables." + javaName(item.getKey()) + "(context);");
             }
         }
-        out.line("default: throw unknown(\""
-                + (pluginMode ? "drawable (CDN bitmaps use image())" : "drawable")
-                + "\", name);");
-        out.unindent();
-        out.line("}");
-        out.close();
+        lookup(out, "Drawable", "getDrawable", "Context context, String name", "context, name",
+                "drawable (CDN bitmaps use image())", cases);
+    }
+
+    private static void lookup(JavaSource out, String returnType, String method, String parameters,
+            String arguments, String type, java.util.TreeMap<String, String> cases) {
+        out.blank();
+        out.line("@Override");
+        out.nameSwitch("public " + returnType + " " + method + "(" + parameters + ")", method,
+                returnType, parameters, arguments, cases, "throw unknown(\"" + type + "\", name);");
     }
 }

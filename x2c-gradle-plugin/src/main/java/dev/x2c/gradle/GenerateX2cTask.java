@@ -82,8 +82,8 @@ public abstract class GenerateX2cTask extends DefaultTask {
             return;
         }
         new ManifestVerifier().verify(getManifestFiles().getFiles(), getPluginMode().get());
+        // Source-set order of the variant: later directories override earlier ones in normal mode.
         List<File> roots = new ArrayList<>(getResourceDirectories().getFiles());
-        roots.sort(Comparator.comparing(File::getAbsolutePath));
         File lock = getAssetLockFile().isPresent() ? getAssetLockFile().get().getAsFile() : null;
         File customViews = getCustomViewsFile().isPresent() ? getCustomViewsFile().get().getAsFile() : null;
         new ResourceCompiler().compile(

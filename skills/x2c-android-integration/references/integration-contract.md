@@ -6,11 +6,11 @@
 |---|---|---|
 | `dev.x2c.codegen` | build | XML/resources to generated Java and deterministic JAR tasks |
 | `dev.x2c.activity-plugin` | build | component superclass/callsite transform and direct registry |
-| `x2c-runtime` | host | `X2C`, resources registry, plugin-first provider, image SPI, ClassLoader |
+| `x2c-runtime` | host | `X2C`, resources registry, plugin-first provider, image SPI, `X2cRouter`, ClassLoader; depends on `x2c-plugin-api` |
 | `x2c-plugin-api` | host; producer compile-only | annotations, launch modes, registry contract |
 | `x2c-plugin-base` | host; producer compile-only | stable host-owned component delegate roots |
 | `x2c-plugin-loader` | host | signed descriptor verification, anti-downgrade, private payload install |
-| `x2c-plugin-runtime` | host | Activity/Service/Receiver/Provider containers and routing |
+| `x2c-plugin-runtime` | host | Activity/Service/Receiver/Provider containers and routing; opens delivered plugins for `X2cRouter` |
 | `codegen.jar` | build output | ordinary JVM classes; static audit/D8 input, not directly executable by ART |
 | `activity-plugin.jar` | build output | transformed component classes plus generated registry |
 | `codegen-dex.jar` | plugin delivery | Android-loadable archive containing `classes.dex` |

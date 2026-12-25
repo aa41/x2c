@@ -30,6 +30,11 @@ public final class ActivityApiBridge {
         return target(receiver);
     }
 
+    /** Activity argument of a platform service; unlike a receiver it may be null. */
+    public static Activity platformArgument(Activity argument) {
+        return argument == null ? null : target(argument);
+    }
+
     /**
      * Guard for unsupported Activity APIs called through a framework-typed {@code Activity}
      * reference, typically inside a shared utility. Host Activities pass through unchanged. For a
@@ -51,7 +56,8 @@ public final class ActivityApiBridge {
     }
 
     public static Application getApplication(Activity receiver) {
-        return target(receiver).getApplication();
+        return receiver instanceof PluginActivity
+                ? ((PluginActivity) receiver).getPluginApplication() : receiver.getApplication();
     }
 
     public static boolean isChild(Activity receiver) {

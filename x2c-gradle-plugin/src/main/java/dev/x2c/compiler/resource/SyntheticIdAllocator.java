@@ -1,11 +1,11 @@
 package dev.x2c.compiler.resource;
 
-import dev.x2c.compiler.ResourceCompilationException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Locale;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 /** Stable synthetic-ID allocation independent of Android's generated R class. */
@@ -48,14 +48,14 @@ final class SyntheticIdAllocator {
             Iterable<String> names,
             int prefix,
             Map<String, Integer> output) {
-        Map<Integer, String> owners = new TreeMap<>();
+        // 24 bits collide with a probability of about 3% for 1000 names. Names arrive sorted, so
+        // moving the later one to its next hash gives every build of the same module the same IDs.
+        Set<Integer> used = new HashSet<>();
         for (String name : names) {
+            int attempt = 0;
             int value = syntheticId(generatedPackage, type, name, prefix);
-            String previous = owners.putIfAbsent(value, name);
-            if (previous != null && !previous.equals(name)) {
-                throw new ResourceCompilationException(String.format(Locale.ROOT,
-                        "Synthetic %s collision 0x%08X between @%s/%s and @%s/%s; rename one symbol",
-                        type, value, type, previous, type, name));
+            while (!used.add(value)) {
+                value = syntheticId(generatedPackage, type, name + '#' + ++attempt, prefix);
             }
             output.put(name, value);
         }

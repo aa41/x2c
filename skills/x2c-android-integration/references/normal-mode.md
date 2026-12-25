@@ -7,7 +7,7 @@ merge into the host; Android creates its components natively.
 
 | Configuration | Layout/value path |
 |---|---|
-| `pluginMode=false`, `x2cEnable=true` | XML is compiled to generated Java; IDs resolve against the merged host resource table |
+| `pluginMode=false`, `x2cEnable=true` | only layouts are compiled to Java; values, drawables and IDs are read from the merged host resource table |
 | `pluginMode=false`, `x2cEnable=false` | no generated X2C source; `X2C` uses native `Resources`/`LayoutInflater` by name |
 | no meaningful `x2c {}` configuration | same system-resources behavior as disabled generation |
 
@@ -51,16 +51,20 @@ explicitly.
   not need a CDN asset lock or image-loader SPI.
 - When generation is disabled, dynamic name lookup can be affected by resource shrinking. Keep
   names through static references or `tools:keep`.
-- Android plural APIs select locale quantity from an integer. X2C's generated syntactic quantity
-  enum is not a substitute when system mode is selected; call native `Resources` for that case.
+- Use `resources.getQuantityString(name, count, args...)`; it selects the plural form like Android.
+- Qualified values, colors and drawables, vectors, nine-patches and host overrides work with codegen
+  enabled. A qualified layout directory (`layout-land`) fails the build: set `x2cEnable=false` there.
 
 ## Dual distribution warning
 
 A boolean does not make one artifact safely interchangeable between plugin and normal delivery.
 The dependency scopes, Manifest, image policy, component creation model, and artifact type also
 change. Prefer a mode-neutral feature/core module plus thin plugin and normal delivery modules. If
-one Android library module must switch, keep plugin manager calls in `src/plugin` and native
-Manifest/Intent adapters in `src/normal`; common `src/main` code must not import plugin runtime.
+one Android library module must switch, common `src/main` code may use `X2cRouter` with the same
+`x2c://<pluginId>/<route>` URIs in both modes: the router and the component annotations are part of
+`x2c-runtime`, and the host calls `X2cRouter.registerBundledRoute`. Do not add `x2c-plugin-runtime`
+(and its 128 container Activities) to a host that loads no delivered plugins. Use `X2C.frameworkActivity(activity)` where a real
+framework Activity is needed. Only plugin manager calls and the Manifest stay mode-specific.
 Use the same strict Gradle Provider to control source sets, dependency scopes, Manifest source, and
 image/resource inputs together, then verify both outputs independently.
 

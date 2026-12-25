@@ -23,14 +23,36 @@ final class ActivityBytecodeRewriter {
     private static final String ACTIVITY_API_BRIDGE =
             "dev/x2c/plugin/runtime/ActivityApiBridge";
     private static final String ACTIVITY_DESCRIPTOR = "Landroid/app/Activity;";
-    private static final String SERVICE = "android/app/Service";
-    private static final String PLUGIN_SERVICE = "dev/x2c/plugin/runtime/PluginService";
-    private static final String RECEIVER = "android/content/BroadcastReceiver";
-    private static final String PLUGIN_RECEIVER = "dev/x2c/plugin/runtime/PluginReceiver";
+    private static final Set<String> SERVICE_ROOTS = setOf("android/app/Service",
+            "dev/x2c/plugin/runtime/PluginService", "dev/x2c/plugin/base/BasePluginService");
+    private static final Set<String> RECEIVER_ROOTS = setOf("android/content/BroadcastReceiver",
+            "dev/x2c/plugin/runtime/PluginReceiver", "dev/x2c/plugin/base/BasePluginReceiver");
+    private static final String SERVICE_API_BRIDGE = "dev/x2c/plugin/runtime/ServiceApiBridge";
+    private static final String RECEIVER_API_BRIDGE = "dev/x2c/plugin/runtime/ReceiverApiBridge";
     private static final String PROVIDER = "android/content/ContentProvider";
     private static final Map<String, String> FINAL_API_BRIDGES = bridges();
-    private static final Map<String, String> SERVICE_API_BRIDGES = serviceBridges();
-    private static final Map<String, String> RECEIVER_API_BRIDGES = receiverBridges();
+    /** Final framework methods; the bridges declare them with the receiver as first argument. */
+    private static final Set<String> SERVICE_APIS = setOf(
+            "getApplication()Landroid/app/Application;",
+            "stopSelf()V", "stopSelf(I)V", "stopSelfResult(I)Z",
+            "startForeground(ILandroid/app/Notification;)V",
+            "startForeground(ILandroid/app/Notification;I)V",
+            "stopForeground(Z)V", "stopForeground(I)V", "getForegroundServiceType()I");
+    private static final Set<String> RECEIVER_APIS = setOf(
+            "abortBroadcast()V", "clearAbortBroadcast()V", "getAbortBroadcast()Z",
+            "getResultCode()I", "getResultData()Ljava/lang/String;",
+            "getResultExtras(Z)Landroid/os/Bundle;",
+            "goAsync()Landroid/content/BroadcastReceiver$PendingResult;",
+            "isInitialStickyBroadcast()Z", "isOrderedBroadcast()Z",
+            "setResult(ILjava/lang/String;Landroid/os/Bundle;)V", "setResultCode(I)V",
+            "setResultData(Ljava/lang/String;)V", "setResultExtras(Landroid/os/Bundle;)V");
+    /**
+     * Platform services that read the window token or transition state of an Activity argument, which
+     * only the host container has.
+     */
+    private static final Set<String> FRAMEWORK_ACTIVITY_CONSUMERS = setOf(
+            "android/app/ActivityOptions", "android/app/KeyguardManager",
+            "android/nfc/NfcAdapter", "android/nfc/cardemulation/CardEmulation");
     private static final Set<String> UNSUPPORTED_FINAL_APIS = unsupportedFinalApis();
     private static final Set<String> UNSUPPORTED_PROVIDER_IDENTITY_APIS =
             unsupportedProviderIdentityApis();
@@ -58,6 +80,16 @@ final class ActivityBytecodeRewriter {
                 current = superNames.get(current);
             }
             return false;
+        }
+
+        /** The first class outside the payload that {@code type} extends. */
+        String externalAncestor(String type) {
+            String current = type;
+            Set<String> visited = new HashSet<String>();
+            while (superNames.get(current) != null && visited.add(current)) {
+                current = superNames.get(current);
+            }
+            return current;
         }
 
         static ClassShapes empty() {
@@ -111,7 +143,11 @@ final class ActivityBytecodeRewriter {
 
             @Override public void visitEnd() {
                 for (Map.Entry<String, String> helper : activityHelpers.entrySet()) {
-                    emitActivityHelper(helper.getKey(), helper.getValue());
+                    if (helper.getKey().startsWith("platform:")) {
+                        emitPlatformHelper(helper.getKey(), helper.getValue());
+                    } else {
+                        emitActivityHelper(helper.getKey(), helper.getValue());
+                    }
                 }
                 super.visitEnd();
             }
@@ -159,20 +195,71 @@ final class ActivityBytecodeRewriter {
             /** Rewrites one Activity API call into a guarded or redirected static helper. */
             private Call activityHelperCall(
                     boolean redirect, String name, String descriptor) {
+                return helperCall(redirect ? "redirect" : "guard", name + descriptor,
+                        prependActivityReceiver(descriptor));
+            }
+
+            private Call helperCall(String kind, String target, String helperDescriptor) {
                 if (interfaceClass && classVersion < Opcodes.V1_8) {
                     throw new IllegalStateException("Activity API call in pre-Java-8 interface "
-                            + className.replace('/', '.') + " cannot be rewritten: "
-                            + name + descriptor);
+                            + className.replace('/', '.') + " cannot be rewritten: " + target);
                 }
-                String key = (redirect ? "redirect:" : "guard:") + name + descriptor;
+                String key = kind + ':' + target;
                 String helper = activityHelpers.get(key);
                 if (helper == null) {
-                    helper = "x2c$activity$" + (redirect ? "redirect$" : "guard$")
-                            + activityHelpers.size();
+                    helper = "x2c$activity$" + kind + '$' + activityHelpers.size();
                     activityHelpers.put(key, helper);
                 }
-                return new Call(Opcodes.INVOKESTATIC, className, helper,
-                        prependActivityReceiver(descriptor), interfaceClass);
+                return new Call(Opcodes.INVOKESTATIC, className, helper, helperDescriptor,
+                        interfaceClass);
+            }
+
+            /** Null unless a platform service is called with an Activity argument. */
+            private Call platformActivityCall(
+                    int opcode, String owner, String name, String descriptor) {
+                if (!FRAMEWORK_ACTIVITY_CONSUMERS.contains(owner)
+                        || !descriptor.substring(0, descriptor.indexOf(')'))
+                                .contains(ACTIVITY_DESCRIPTOR)) {
+                    return null;
+                }
+                boolean isStatic = opcode == Opcodes.INVOKESTATIC;
+                return helperCall("platform",
+                        (isStatic ? "static:" : "virtual:") + owner + ':' + name + descriptor,
+                        isStatic ? descriptor : "(L" + owner + ';' + descriptor.substring(1));
+            }
+
+            /** Forwards to the platform method with every Activity replaced by its container. */
+            private void emitPlatformHelper(String key, String helperName) {
+                String[] parts = key.split(":", 4);
+                boolean isStatic = parts[1].equals("static");
+                String owner = parts[2];
+                int split = parts[3].indexOf('(');
+                String apiName = parts[3].substring(0, split);
+                String apiDescriptor = parts[3].substring(split);
+                int access = Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC
+                        | (interfaceClass ? Opcodes.ACC_PUBLIC : Opcodes.ACC_PRIVATE);
+                MethodVisitor method = super.visitMethod(access, helperName,
+                        isStatic ? apiDescriptor
+                                : "(L" + owner + ';' + apiDescriptor.substring(1), null, null);
+                method.visitCode();
+                int local = 0;
+                if (!isStatic) method.visitVarInsn(Opcodes.ALOAD, local++);
+                for (Type argument : Type.getArgumentTypes(apiDescriptor)) {
+                    method.visitVarInsn(argument.getOpcode(Opcodes.ILOAD), local);
+                    local += argument.getSize();
+                    if (ACTIVITY_DESCRIPTOR.equals(argument.getDescriptor())) {
+                        // Null stays legal, for example to clear an NFC dispatch.
+                        method.visitMethodInsn(Opcodes.INVOKESTATIC, ACTIVITY_API_BRIDGE,
+                                "platformArgument",
+                                "(" + ACTIVITY_DESCRIPTOR + ")" + ACTIVITY_DESCRIPTOR, false);
+                    }
+                }
+                method.visitMethodInsn(isStatic ? Opcodes.INVOKESTATIC : Opcodes.INVOKEVIRTUAL,
+                        owner, apiName, apiDescriptor, false);
+                Type returnType = Type.getReturnType(apiDescriptor);
+                method.visitInsn(returnType.getOpcode(Opcodes.IRETURN));
+                method.visitMaxs(Math.max(local, returnType.getSize()), local);
+                method.visitEnd();
             }
 
             /**
@@ -283,45 +370,27 @@ final class ActivityBytecodeRewriter {
                             throw new IllegalStateException(
                                     "Unsupported final Activity API in plugin bytecode: "
                                             + name + descriptor
-                                            + ". Use getContainerActivity() explicitly or a supported bridge.");
+                                            + ". Call it on X2C.frameworkActivity(activity) or use a supported API.");
                         }
                         Call activityCall = checkActivityApi(opcode, owner, name, descriptor);
                         if (activityCall != null) return activityCall;
-                        String serviceBridge = SERVICE_API_BRIDGES.get(name + descriptor);
-                        boolean currentService = serviceHierarchy.contains(className);
-                        boolean knownPluginService = serviceHierarchy.contains(owner)
-                                || (currentService && SERVICE.equals(owner));
-                        boolean ambiguousFrameworkServiceReceiver = SERVICE.equals(owner)
-                                && !currentService;
-                        if (serviceBridge != null && ambiguousFrameworkServiceReceiver) {
-                            throw new IllegalStateException(
-                                    "Ambiguous Service API receiver in plugin bytecode: "
-                                            + name + descriptor + " from "
-                                            + className.replace('/', '.')
-                                            + ". Use a concrete plugin Service/BaseService type.");
+                        Call platformCall = platformActivityCall(
+                                opcode, owner, name, descriptor);
+                        if (platformCall != null) return platformCall;
+                        // The static type does not tell a plugin component from a framework one, so
+                        // the bridges decide by the actual receiver.
+                        if (SERVICE_APIS.contains(name + descriptor)
+                                && (SERVICE_ROOTS.contains(owner)
+                                || serviceHierarchy.contains(owner))) {
+                            return new Call(Opcodes.INVOKESTATIC, SERVICE_API_BRIDGE, name,
+                                    "(Landroid/app/Service;" + descriptor.substring(1), false);
                         }
-                        if (serviceBridge != null && knownPluginService) {
-                            return new Call(
-                                    Opcodes.INVOKEVIRTUAL, PLUGIN_SERVICE,
-                                    serviceBridge, descriptor, false);
-                        }
-                        String receiverBridge = RECEIVER_API_BRIDGES.get(name + descriptor);
-                        boolean currentReceiver = receiverHierarchy.contains(className);
-                        boolean knownPluginReceiverComponent = receiverHierarchy.contains(owner)
-                                || (currentReceiver && RECEIVER.equals(owner));
-                        boolean ambiguousFrameworkReceiver = RECEIVER.equals(owner)
-                                && !currentReceiver;
-                        if (receiverBridge != null && ambiguousFrameworkReceiver) {
-                            throw new IllegalStateException(
-                                    "Ambiguous BroadcastReceiver API receiver in plugin bytecode: "
-                                            + name + descriptor + " from "
-                                            + className.replace('/', '.')
-                                            + ". Use a concrete transformed Receiver type.");
-                        }
-                        if (receiverBridge != null && knownPluginReceiverComponent) {
-                            return new Call(
-                                    Opcodes.INVOKEVIRTUAL, PLUGIN_RECEIVER,
-                                    receiverBridge, descriptor, false);
+                        if (RECEIVER_APIS.contains(name + descriptor)
+                                && (RECEIVER_ROOTS.contains(owner)
+                                || receiverHierarchy.contains(owner))) {
+                            return new Call(Opcodes.INVOKESTATIC, RECEIVER_API_BRIDGE, name,
+                                    "(Landroid/content/BroadcastReceiver;"
+                                            + descriptor.substring(1), false);
                         }
                         boolean currentProvider = providerHierarchy.contains(className);
                         boolean knownPluginProvider = providerHierarchy.contains(owner)
@@ -344,7 +413,7 @@ final class ActivityBytecodeRewriter {
                                             + "framework transport identity.");
                         }
                         String resolverDescriptor = ContentResolverCallRewriter.helperDescriptor(
-                                opcode, owner, name, descriptor);
+                                opcode, owner, shapes.externalAncestor(owner), name, descriptor);
                         if (resolverDescriptor != null) {
                             return new Call(
                                     Opcodes.INVOKESTATIC,
@@ -460,38 +529,8 @@ final class ActivityBytecodeRewriter {
         return Collections.unmodifiableSet(result);
     }
 
-    private static Map<String, String> serviceBridges() {
-        Map<String, String> result = new HashMap<String, String>();
-        add(result, "getApplication", "()Landroid/app/Application;", "getPluginApplication");
-        add(result, "stopSelf", "()V", "stopPluginSelf");
-        add(result, "stopSelf", "(I)V", "stopPluginSelf");
-        add(result, "stopSelfResult", "(I)Z", "stopPluginSelfResult");
-        add(result, "startForeground", "(ILandroid/app/Notification;)V",
-                "startPluginForeground");
-        add(result, "startForeground", "(ILandroid/app/Notification;I)V",
-                "startPluginForeground");
-        add(result, "stopForeground", "(Z)V", "stopPluginForeground");
-        add(result, "stopForeground", "(I)V", "stopPluginForeground");
-        return Collections.unmodifiableMap(result);
-    }
-
-    private static Map<String, String> receiverBridges() {
-        Map<String, String> result = new HashMap<String, String>();
-        add(result, "abortBroadcast", "()V", "abortPluginBroadcast");
-        add(result, "clearAbortBroadcast", "()V", "clearPluginAbortBroadcast");
-        add(result, "getAbortBroadcast", "()Z", "getPluginAbortBroadcast");
-        add(result, "getResultCode", "()I", "getPluginResultCode");
-        add(result, "getResultData", "()Ljava/lang/String;", "getPluginResultData");
-        add(result, "getResultExtras", "(Z)Landroid/os/Bundle;", "getPluginResultExtras");
-        add(result, "goAsync", "()Landroid/content/BroadcastReceiver$PendingResult;",
-                "goPluginAsync");
-        add(result, "isInitialStickyBroadcast", "()Z", "isPluginInitialStickyBroadcast");
-        add(result, "isOrderedBroadcast", "()Z", "isPluginOrderedBroadcast");
-        add(result, "setResult", "(ILjava/lang/String;Landroid/os/Bundle;)V", "setPluginResult");
-        add(result, "setResultCode", "(I)V", "setPluginResultCode");
-        add(result, "setResultData", "(Ljava/lang/String;)V", "setPluginResultData");
-        add(result, "setResultExtras", "(Landroid/os/Bundle;)V", "setPluginResultExtras");
-        return Collections.unmodifiableMap(result);
+    private static Set<String> setOf(String... values) {
+        return Collections.unmodifiableSet(new HashSet<String>(java.util.Arrays.asList(values)));
     }
 
     private static Set<String> unsupportedProviderIdentityApis() {

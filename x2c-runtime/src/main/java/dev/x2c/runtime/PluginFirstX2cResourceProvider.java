@@ -131,7 +131,9 @@ final class PluginFirstX2cResourceProvider implements X2cResourceProvider {
         if (plugin.hasResource("dimen", name)) {
             return plugin.getDimension(context, name);
         }
-        return hostResources.getDimension(requireHostIdentifier("dimen", name));
+        int identifier = requireHostIdentifier("dimen", name);
+        // Same density source as plugin-declared dimensions: the caller's Context.
+        return (context == null ? hostResources : context.getResources()).getDimension(identifier);
     }
 
     @Override
@@ -209,10 +211,8 @@ final class PluginFirstX2cResourceProvider implements X2cResourceProvider {
             return plugin.getDrawable(context, name);
         }
         int identifier = requireHostIdentifier("drawable", name);
-        return Build.VERSION.SDK_INT >= 21
-                ? hostResources.getDrawable(
-                        identifier, Objects.requireNonNull(context, "context").getTheme())
-                : hostResources.getDrawable(identifier);
+        return Objects.requireNonNull(context, "context").getResources()
+                .getDrawable(identifier, context.getTheme());
     }
 
     ClassLoader moduleClassLoader() {

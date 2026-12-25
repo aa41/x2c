@@ -125,8 +125,10 @@ if [[ "$task_mode" == plugin ]]; then
         exit 1
     fi
     task_entries=$(unzip -Z1 "$task_artifact")
-    if [[ "$task_entries" != "classes.dex" ]]; then
-        echo "Unsafe plugin artifact: codegen-dex.jar must contain only classes.dex" >&2
+    if ! grep -qx 'classes\.dex' <<< "$task_entries" \
+            || grep -vqxE 'classes[0-9]*\.dex|lib/[a-z0-9_-]+/lib[A-Za-z0-9._+-]+\.so' \
+                <<< "$task_entries"; then
+        echo "Unsafe plugin artifact: codegen-dex.jar must contain only DEX files and lib/<abi>/*.so" >&2
         exit 1
     fi
     if ! grep -q '"mode": "PLUGIN_SYNTHETIC_IDS"' "$task_report"; then

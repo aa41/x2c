@@ -86,11 +86,11 @@ process. Duplicate generated module registration should remain a hard failure.
 
 The plugin delegate is never attached by the framework, so only Activity APIs in the proxy table
 (`activity-compiler/.../plugin-activity-api.txt`) are allowed. Use a listed callback or API, call
-`getContainerActivity().xxx(...)` when running the API on the host container is correct, or add the
+`X2C.frameworkActivity(activity).xxx(...)` when running the API on the host container is correct, or add the
 API to the table together with PluginActivity/PluginContainerActivity support (runtime ABI bump).
 A runtime `x2c.activity.unsupported_api` event means a helper received the plugin delegate through an
 `Activity`-typed parameter and the call ran on the host container instead; confirm that is correct,
-pass `getContainerActivity()` explicitly, or use a supported API.
+pass `X2C.frameworkActivity(activity)` explicitly, or use a supported API.
 
 ### `uses resource names that do not exist`
 

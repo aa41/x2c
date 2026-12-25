@@ -21,6 +21,8 @@ dependencies {
     implementation(project(":x2c-plugin-api"))
     compileOnly(files("$androidSdkDirectory/platforms/android-36/android.jar"))
     testImplementation("junit:junit:4.13.2")
+    // android.jar only provides stubs of org.json.
+    testImplementation("org.json:json:20180813")
 }
 
 tasks.test {

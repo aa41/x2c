@@ -17,6 +17,7 @@ val x2cCodegenEnabled = providers.gradleProperty("x2c.enable")
     .orElse(true)
 
 dependencies {
+    implementation(project(":fixtures:plain-jar"))
     compileOnly(project(":fixtures:business-base"))
     compileOnly(project(":x2c-runtime"))
     compileOnly(project(":x2c-plugin-runtime"))

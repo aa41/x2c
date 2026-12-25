@@ -1,9 +1,16 @@
 package dev.x2c.plugin.loader;
 
+import android.util.Base64;
+import dev.x2c.runtime.X2cEvent;
+import dev.x2c.runtime.X2cMonitor;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /**
  * One plugin entry of the server configuration, already parsed by the host.
@@ -72,6 +79,61 @@ public final class PluginSpec {
      */
     public static Builder builder(byte[] descriptor, byte[] signature, String payloadUrl) {
         return new Builder(descriptor, signature, payloadUrl);
+    }
+
+    /**
+     * Parses a server answer that is an array of the {@code config-entry.json} objects written by
+     * {@code scripts/sign-plugin-payload.sh}.
+     *
+     * <p>An entry that cannot be used is reported as {@code CONFIG_INVALID} and left out, so one bad
+     * entry never disables the other plugins. Null (no usable answer) returns null, which
+     * {@code applyConfig} reports without changing anything; an empty array disables every plugin.</p>
+     */
+    public static List<PluginSpec> fromJson(JSONArray entries) {
+        if (entries == null) return null;
+        List<PluginSpec> specs = new ArrayList<PluginSpec>(entries.length());
+        for (int index = 0; index < entries.length(); index++) {
+            JSONObject entry = entries.optJSONObject(index);
+            try {
+                specs.add(fromJson(entry));
+            } catch (PluginException invalid) {
+                X2cMonitor.report(X2cEvent.builder("x2c.plugin.config")
+                        .plugin(entry == null ? null : text(entry, "pluginId"), 0L)
+                        .failure(invalid.errorCode, invalid)
+                        .attribute("step", "parse")
+                        .attribute("index", index));
+            }
+        }
+        return specs;
+    }
+
+    /** Parses one {@code config-entry.json} object; see {@link #fromJson(JSONArray)}. */
+    public static PluginSpec fromJson(JSONObject entry) throws PluginException {
+        if (entry == null) {
+            throw new PluginException("CONFIG_INVALID", "Plugin entry is not a JSON object");
+        }
+        return builder(bytes(entry, "descriptor"), bytes(entry, "signature"),
+                        text(entry, "payloadUrl"))
+                .expect(text(entry, "pluginId"), entry.optLong("versionCode", 0L))
+                .payloadSize(entry.optLong("size", -1L))
+                .entryClassName(text(entry, "entryClass"))
+                .build();
+    }
+
+    /** Null for a missing, JSON null or blank value; optString would return the text "null". */
+    private static String text(JSONObject entry, String key) {
+        String value = entry.isNull(key) ? "" : entry.optString(key, "").trim();
+        return value.isEmpty() ? null : value;
+    }
+
+    private static byte[] bytes(JSONObject entry, String key) throws PluginException {
+        String value = text(entry, key);
+        if (value == null) return null;
+        try {
+            return Base64.decode(value, Base64.DEFAULT);
+        } catch (IllegalArgumentException malformed) {
+            throw new PluginException("CONFIG_INVALID", "Invalid Base64 in " + key, malformed);
+        }
     }
 
     /** Identity of this exact signed payload. */

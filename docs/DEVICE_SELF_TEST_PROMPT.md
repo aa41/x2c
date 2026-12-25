@@ -116,6 +116,26 @@ A2. 第 4 阶段（LayoutInflater 差分）在小数密度设备上已知失败�
 | H8 | API 21/22 上插件页面调用 `requestPermissions` | 异步收到 `onRequestPermissionsResult` |
 | H9 | 宿主 Manifest 不声明 `FOREGROUND_SERVICE`，插件调用 `startForegroundService`（API 28+） | 返回 `null`；`UNSUPPORTED_COMPONENT_API` |
 
+## I. 两种模式一致性与编译产物（本轮新增）
+
+| # | 操作 | 预期 |
+|---|---|---|
+| I1 | 组件插件页内用 `LayoutInflater.from(this)` 加载布局，对其中 View 调用 `view.getContext().startActivity(new Intent(ctx, StandardActivity.class))` | 正常打开，不抛 `ActivityNotFoundException` |
+| I2 | 布局插件“06 运行环境与身份”页 | “LayoutInflater / 容器身份”检查通过 |
+| I3 | 单实例页面收到 `onNewIntent` 后不调用 `setIntent`，打印 `getIntent()` | 仍是首次启动的 Intent，与原生一致 |
+| I4 | 页面在 `attachBaseContext` 传入英文 `createConfigurationContext`；另测 `applyOverrideConfiguration` | `getResources()` 语言为英文，主题与控件样式正常，页面跳转正常 |
+| I5 | 插件 Provider 的 `query` 中 `cursor.setNotificationUri(...)`，页面注册 `ContentObserver` 后 insert | 不抛 `SecurityException`；`onChange` 收到插件自己的 authority；解绑后不再收到 |
+| I6 | 用 `registerReceiver` 注册一个继承自已转换基类的 Receiver，并在其中调用 `goAsync()` | 正常执行 |
+| I7 | `sendOrderedBroadcast(intent, null)` 两参数重载发给插件 Receiver | 能收到 |
+| I8 | 插件页 `ActivityOptions.makeSceneTransitionAnimation(this, view, "x")` 打开另一插件页 | 共享元素动画执行，不崩溃 |
+| I9 | `useLevel="false"` 的 ring、`fromDegrees="45"` 的 rotate、只设 `scaleWidth` 的 scale，分别用作 background 和 ImageView src | 与原生 `getDrawable` 显示一致 |
+| I10 | 普通模式模块（`x2cEnable=true`）：宿主覆盖同名字符串，并提供 `values-en`、`values-night`；切换语言和深色模式 | 布局与 `X2cResources` 均跟随变化 |
+| I11 | `HostApplication` 临时改为 `X2C.init(this)`（不传主题配置），打开未声明 `themeKey` 的插件页 | 使用内置浅色无标题栏主题；声明了 `themeKey` 的插件仍加载失败并上报 |
+| I12 | 宿主 `registerBundledRoute` 登记普通模式页面，再用 `x2c://<pluginId>/...` 打开 | 直接打开；`canOpen` 返回 `true`；未登记路径回调 `ROUTE_NOT_FOUND` |
+| I13 | 构造超过 64K 方法的插件（API 21 与最新版各一台） | `classes2.dex` 中的类可正常加载 |
+| I14 | 在布局插件和普通模式模块中各临时加一个 400 个带样式 `TextView` 的布局（`ScrollView` + `LinearLayout`），打开并滚动到底 | 构建成功；两种模式都显示完整 400 项，顺序和样式正确，无 `VerifyError` |
+| I15 | 临时建一个只依赖 `x2c-runtime` 和普通模式 AAR 的宿主（开启 R8），登记随包路由后打开页面，再打开一个未登记的 pluginId | 页面正常打开；后者回调 `NOT_CONFIGURED`，不崩溃；合并后的 Manifest 中没有 `PluginContainer*` 组件 |
+
 ## 报告格式
 
 1. 环境表：设备、API、密度、页大小（`adb shell getconf PAGE_SIZE`）、构建类型。

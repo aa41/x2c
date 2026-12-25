@@ -23,6 +23,7 @@ import dev.x2c.plugin.api.PluginLaunchMode;
 import dev.x2c.plugin.api.X2cPluginActivity;
 import dev.x2c.plugin.runtime.PluginActivity;
 import dev.x2c.plugin.runtime.PluginActivityManager;
+import dev.x2c.fixture.plainjar.Labels;
 import dev.x2c.plugin.runtime.X2cRouter;
 import dev.x2c.runtime.X2C;
 import dev.x2c.runtime.X2cImages;
@@ -77,7 +78,7 @@ public final class ComponentShowcaseActivity extends BusinessBaseActivity {
                         origin("component showcase → layout showcase"), null));
         // Host pages are opened by host-registered route; the plugin never names host classes.
         required(root, "open_host_activity").setOnClickListener(ignored ->
-                X2cRouter.open(this, "x2c://host/home", origin("component plugin → host"), null));
+                X2cRouter.open(this, "x2c://host/home", origin(Labels.quote("component plugin → host")), null));
         required(root, "close_component_showcase").setOnClickListener(ignored -> finish());
         renderSummary("dashboard onCreate");
     }

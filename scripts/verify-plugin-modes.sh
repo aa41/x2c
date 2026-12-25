@@ -16,7 +16,7 @@ export ANDROID_HOME="$task_sdk"
     --mode plugin \
     --variant release \
     -- \
-    --no-configuration-cache \
+    --offline --no-configuration-cache \
     "-Pandroid.aapt2FromMavenOverride=$task_aapt2"
 
 task_plugin_report="$task_root/fixtures/producer/build/reports/x2c/release/report.json"
@@ -33,7 +33,7 @@ rg -q '"windowProfile": "OPAQUE"' "$task_plugin_component_report"
     --mode normal \
     --variant release \
     -- \
-    --no-configuration-cache \
+    --offline --no-configuration-cache \
     "-Pandroid.aapt2FromMavenOverride=$task_aapt2"
 
 task_normal_report="$task_root/fixtures/producer/build/reports/x2c/release/report.json"
@@ -48,7 +48,7 @@ unzip -p "$task_aar" AndroidManifest.xml \
 
 if "$task_root/gradlew" -p "$task_root" \
         :fixtures:producer:x2cReleaseDexJar \
-        --no-configuration-cache \
+        --offline --no-configuration-cache \
         -Px2c.pluginMode=false \
         "-Pandroid.aapt2FromMavenOverride=$task_aapt2" \
         >"$task_failure_log" 2>&1; then
@@ -59,7 +59,7 @@ rg -q '(Android component transformation requires x2c.pluginMode=true|Normal int
 
 if "$task_root/gradlew" -p "$task_root" \
         :fixtures:normal-library:help \
-        --no-configuration-cache \
+        --offline --no-configuration-cache \
         -Px2c.pluginMode=tru \
         "-Pandroid.aapt2FromMavenOverride=$task_aapt2" \
         >"$task_failure_log" 2>&1; then

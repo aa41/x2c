@@ -167,12 +167,13 @@ def check_dex_jar(report: Report, path: Path) -> None:
     if names is None:
         return
     native = [name for name in names if NATIVE_ENTRY.fullmatch(name)]
-    if "classes.dex" not in names or len(names) != 1 + len(native):
+    dex = [name for name in names if re.fullmatch(r"classes(?:[2-9]|[1-9][0-9]+)?\.dex", name)]
+    if "classes.dex" not in dex or len(names) != len(dex) + len(native):
         report.add(
             "BLOCKER",
             "dex-contents",
-            "DEX JAR must contain exactly classes.dex plus optional lib/<abi>/lib*.so entries",
-            f"{path}: {[name for name in names if name not in native][:8]}",
+            "DEX JAR must contain only classes.dex, classesN.dex and optional lib/<abi>/lib*.so entries",
+            f"{path}: {[name for name in names if name not in native and name not in dex][:8]}",
         )
         return
     if native:

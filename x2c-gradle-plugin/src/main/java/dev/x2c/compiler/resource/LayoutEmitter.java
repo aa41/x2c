@@ -7,13 +7,24 @@ import static dev.x2c.compiler.resource.FrameworkViewRegistry.*;
 import static dev.x2c.compiler.resource.JavaExpressions.*;
 import static dev.x2c.compiler.resource.ResourceValueParser.*;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 /** Emits one validated layout tree as deterministic Java statements. */
 final class LayoutEmitter {
-  private final JavaSource out;
+  /**
+   * Source characters after which the children of a container move into helper methods. One Java
+   * method is limited to 64 KB of bytecode; generated layout statements compile to about 0.15 bytes
+   * per source character, so this leaves a wide margin and keeps ordinary layouts in one method.
+   */
+  private static final int MAX_METHOD_SOURCE = 64 * 1024;
+
+  /** Statements of the method being written; replaced while a subtree is buffered. */
+  private JavaSource out;
+  private final List<String> helpers = new ArrayList<String>();
   private final Model model;
   private final boolean pluginMode;
   private int nextId;
@@ -26,13 +37,76 @@ final class LayoutEmitter {
 
   private String layoutName = "";
 
-  String emitRoot(LayoutNode node, String runtimeParentVariable) {
-    return emitRoot(node, runtimeParentVariable, "");
-  }
-
+  /** Writes the statements of one layout method and returns the variable of its root View. */
   String emitRoot(LayoutNode node, String runtimeParentVariable, String layoutName) {
     this.layoutName = layoutName;
     return emit(node, null, null, runtimeParentVariable);
+  }
+
+  /** Writes the methods {@link #emitRoot} moved large subtrees into; none for most layouts. */
+  void emitHelpers() {
+    for (String helper : helpers) {
+      out.blank();
+      out.append(helper);
+    }
+  }
+
+  /**
+   * Emits every child of {@code node} into {@code variable}. A subtree only shares the Context and
+   * its parent View with the rest of the layout, so runs of siblings can move into methods of their
+   * own when the method would become too large.
+   */
+  private void emitChildren(LayoutNode node, String variable, int ownSource) {
+    JavaSource method = out;
+    List<String> parts = new ArrayList<String>();
+    for (LayoutNode child : node.children) {
+      out = method.fragment();
+      emit(child, node, variable, null);
+      parts.add(out.toString());
+    }
+    // A single View is never divided; its children get at least half of the method.
+    int available = Math.max(MAX_METHOD_SOURCE - ownSource, MAX_METHOD_SOURCE / 2);
+    while (length(parts) > available) {
+      parts = moveToHelpers(parts, node.javaType, variable, method);
+    }
+    out = method;
+    for (String part : parts) {
+      out.append(part);
+    }
+  }
+
+  /** Groups consecutive parts into helper methods and returns the calls that replace them. */
+  private List<String> moveToHelpers(
+      List<String> parts, String parentType, String parentVariable, JavaSource method) {
+    List<String> calls = new ArrayList<String>();
+    int index = 0;
+    while (index < parts.size()) {
+      StringBuilder body = new StringBuilder(parts.get(index++));
+      while (index < parts.size()
+          && body.length() + parts.get(index).length() <= MAX_METHOD_SOURCE) {
+        body.append(parts.get(index++));
+      }
+      // '$' cannot occur in a resource name, so helpers never overload another layout's method.
+      String name = javaName(layoutName) + "$part" + helpers.size();
+      JavaSource helper = method.fragment();
+      helper.unindent();
+      helper.open(
+          "private static void " + name + "(Context context, " + parentType + " " + parentVariable
+              + ")");
+      helper.append(body);
+      helper.close();
+      helpers.add(helper.toString());
+      JavaSource call = method.fragment();
+      call.line(name + "(context, " + parentVariable + ");");
+      calls.add(call.toString());
+    }
+    return calls;
+  }
+
+  private static int length(List<String> parts) {
+    int length = 0;
+    for (String part : parts) length += part.length();
+    return length;
   }
 
   private String emit(
@@ -40,6 +114,7 @@ final class LayoutEmitter {
       LayoutNode parentNode,
       String parentVariable,
       String runtimeParentVariable) {
+    int start = out.length();
     String variable = "view" + nextId++;
     out.line(node.javaType + " " + variable + " = " + constructorExpression(node) + ";");
     applyProperties(node, variable);
@@ -49,9 +124,7 @@ final class LayoutEmitter {
     } else {
       params = emitLayoutParams(node, parentNode, variable);
     }
-    for (LayoutNode child : node.children) {
-      emit(child, node, variable, null);
-    }
+    emitChildren(node, variable, out.length() - start);
     if (node.tag.equals("RadioGroup") && node.attributes.containsKey("checkedButton")) {
       out.line(variable + ".check(" + idExpression(node.attributes.get("checkedButton")) + ");");
     }
@@ -487,14 +560,14 @@ final class LayoutEmitter {
     // View's XML constructor applies the background before padding: setBackground() replaces the
     // padding with the drawable's padding (9-patch, inset, layer-list, shape <padding>), and the
     // explicit padding attributes are applied on top of it.
-    emitCommon(attrs, variable);
+    emitCommon(attrs, variable, TEXT_VIEW_TAGS.contains(node.tag));
     emitPadding(attrs, variable);
     if (attrs.containsKey("gravity")) {
       out.line(variable + ".setGravity(" + gravityExpression(attrs.get("gravity")) + ");");
     }
     if (TEXT_VIEW_TAGS.contains(node.tag)) {
       if (attrs.containsKey("text")) {
-        out.line(variable + ".setText(" + stringExpression(attrs.get("text")) + ");");
+        out.line(variable + ".setText(" + textExpression(attrs.get("text")) + ");");
       }
       if (attrs.containsKey("textColor")) {
         out.line(
@@ -525,6 +598,11 @@ final class LayoutEmitter {
                   + ");");
         }
       }
+      String singleLine = attrs.get("singleLine");
+      if (singleLine != null && !singleLine.equals("true")) {
+        // As a setter this also resets the line counts, which the XML attribute leaves alone.
+        out.line(variable + ".setSingleLine(false);");
+      }
       if (attrs.containsKey("maxLines")) {
         out.line(variable + ".setMaxLines(" + integerExpression(attrs.get("maxLines")) + ");");
       }
@@ -540,17 +618,8 @@ final class LayoutEmitter {
         out.line(variable + ".setImageDrawable(" + drawableValueExpression(attrs.get("src")) + ");");
       } else if (attrs.containsKey("src")) {
         String source = referenceName(attrs.get("src"), "drawable");
-        if (model.bitmaps.containsKey(source)) {
-          if (pluginMode) {
-            out.line("X2cImages.load(" + variable + ", " + javaString(source) + ");");
-          } else {
-            out.line(
-                variable
-                    + ".setImageDrawable(context.getResources().getDrawable("
-                    + "X2cModule.identifier(\"drawable\", "
-                    + javaString(source)
-                    + "), context.getTheme()));");
-          }
+        if (pluginMode && model.bitmaps.containsKey(source)) {
+          out.line("X2cImages.load(" + variable + ", " + javaString(source) + ");");
         } else {
           out.line(variable + ".setImageDrawable(" + drawableExpression(source) + ");");
         }
@@ -588,13 +657,15 @@ final class LayoutEmitter {
   private void emitFrameworkContainerProperties(LayoutNode node, String variable) {
     Map<String, String> attrs = node.attributes;
     if (setOf("LinearLayout", "TableRow", "RadioGroup").contains(node.tag)) {
-      out.line(
-          variable
-              + ".setOrientation(LinearLayout."
-              + (attrs.getOrDefault("orientation", "horizontal").equals("vertical")
-                  ? "VERTICAL"
-                  : "HORIZONTAL")
-              + ");");
+      // Absent, it keeps the widget's own default: RadioGroup is vertical, and a custom View may
+      // choose its orientation in the constructor.
+      if (attrs.containsKey("orientation")) {
+        out.line(
+            variable
+                + ".setOrientation(LinearLayout."
+                + attrs.get("orientation").toUpperCase(Locale.ROOT)
+                + ");");
+      }
       if (attrs.containsKey("weightSum")) {
         out.line(variable + ".setWeightSum(" + floatExpression(attrs.get("weightSum")) + ");");
       }
@@ -629,13 +700,13 @@ final class LayoutEmitter {
     } else if (node.tag.equals("RelativeLayout") && attrs.containsKey("ignoreGravity")) {
       out.line(variable + ".setIgnoreGravity(" + idExpression(attrs.get("ignoreGravity")) + ");");
     } else if (node.tag.equals("GridLayout")) {
-      out.line(
-          variable
-              + ".setOrientation(GridLayout."
-              + (attrs.getOrDefault("orientation", "horizontal").equals("vertical")
-                  ? "VERTICAL"
-                  : "HORIZONTAL")
-              + ");");
+      if (attrs.containsKey("orientation")) {
+        out.line(
+            variable
+                + ".setOrientation(GridLayout."
+                + attrs.get("orientation").toUpperCase(Locale.ROOT)
+                + ");");
+      }
       if (attrs.containsKey("rowCount")) {
         out.line(variable + ".setRowCount(" + integerExpression(attrs.get("rowCount")) + ");");
       }
@@ -698,7 +769,7 @@ final class LayoutEmitter {
               + ");");
     }
     if (attrs.containsKey("hint")) {
-      out.line(variable + ".setHint(" + stringExpression(attrs.get("hint")) + ");");
+      out.line(variable + ".setHint(" + textExpression(attrs.get("hint")) + ");");
     }
     if (attrs.containsKey("textColorHint")) {
       out.line(
@@ -707,7 +778,9 @@ final class LayoutEmitter {
               + colorStateListExpression(attrs.get("textColorHint"))
               + ");");
     }
-    emitBooleanSetter(attrs, variable, "singleLine", "setSingleLine");
+    emitSingleLine(node, variable);
+    // View itself has no android:enabled; only TextView reads it.
+    emitBooleanSetter(attrs, variable, "enabled", "setEnabled");
     emitBooleanSetter(attrs, variable, "includeFontPadding", "setIncludeFontPadding");
     emitBooleanSetter(attrs, variable, "textAllCaps", "setAllCaps");
     emitBooleanSetter(attrs, variable, "textIsSelectable", "setTextIsSelectable");
@@ -785,6 +858,23 @@ final class LayoutEmitter {
     }
   }
 
+  /**
+   * {@code singleLine="true"} overrides the line counts, so it is applied after them. Like the XML
+   * constructor it truncates read-only text at the end unless {@code ellipsize} says otherwise.
+   */
+  private void emitSingleLine(LayoutNode node, String variable) {
+    String value = node.attributes.get("singleLine");
+    if (value == null || value.equals("false")) return;
+    boolean conditional = !value.equals("true");
+    if (conditional) out.open("if (" + booleanExpression(value) + ")");
+    out.line(variable + ".setSingleLine(true);");
+    if (!node.attributes.containsKey("ellipsize") && !node.attributes.containsKey("inputType")) {
+      out.line("if (" + variable + ".getKeyListener() == null) "
+          + variable + ".setEllipsize(TextUtils.TruncateAt.END);");
+    }
+    if (conditional) out.close();
+  }
+
   private void emitProgressProperties(LayoutNode node, String variable) {
     Map<String, String> attrs = node.attributes;
     if (attrs.containsKey("max"))
@@ -813,12 +903,14 @@ final class LayoutEmitter {
               + ");");
     }
     if (node.tag.equals("RatingBar")) {
-      if (attrs.containsKey("rating"))
-        out.line(variable + ".setRating(" + floatExpression(attrs.get("rating")) + ");");
+      // The rating is stored in steps, so stars and step size have to be known first.
       if (attrs.containsKey("numStars"))
         out.line(variable + ".setNumStars(" + integerExpression(attrs.get("numStars")) + ");");
-      if (attrs.containsKey("stepSize"))
-        out.line(variable + ".setStepSize(" + floatExpression(attrs.get("stepSize")) + ");");
+      if (attrs.containsKey("numStars") || attrs.containsKey("stepSize"))
+        out.line(variable + ".setStepSize("
+            + floatExpression(attrs.getOrDefault("stepSize", "0.5")) + ");");
+      if (attrs.containsKey("rating"))
+        out.line(variable + ".setRating(" + floatExpression(attrs.get("rating")) + ");");
       emitBooleanSetter(attrs, variable, "isIndicator", "setIsIndicator");
     }
   }
@@ -832,7 +924,8 @@ final class LayoutEmitter {
     }
   }
 
-  private void emitCommon(Map<String, String> attrs, String variable) {
+  /** {@code text}: TextView keeps its own minimum size besides the one of View. */
+  private void emitCommon(Map<String, String> attrs, String variable, boolean text) {
     if (attrs.containsKey("background")) {
       String value = attrs.get("background");
       if (value.startsWith("@color/") || value.startsWith("#")) {
@@ -863,7 +956,6 @@ final class LayoutEmitter {
               + attrs.get("visibility").toUpperCase(Locale.ROOT)
               + ");");
     }
-    emitBooleanSetter(attrs, variable, "enabled", "setEnabled");
     emitBooleanSetter(attrs, variable, "clickable", "setClickable");
     emitBooleanSetter(attrs, variable, "longClickable", "setLongClickable");
     emitBooleanSetter(attrs, variable, "focusable", "setFocusable");
@@ -911,9 +1003,13 @@ final class LayoutEmitter {
     emitDimensionSetter(attrs, variable, "translationZ", "setTranslationZ");
     if (attrs.containsKey("minWidth")) {
       out.line(variable + ".setMinimumWidth(" + roundedDimension(attrs.get("minWidth")) + ");");
+      if (text) out.line(variable + ".setMinWidth(" + roundedDimension(attrs.get("minWidth")) + ");");
     }
     if (attrs.containsKey("minHeight")) {
       out.line(variable + ".setMinimumHeight(" + roundedDimension(attrs.get("minHeight")) + ");");
+      if (text) {
+        out.line(variable + ".setMinHeight(" + roundedDimension(attrs.get("minHeight")) + ");");
+      }
     }
     if (attrs.containsKey("layoutDirection")) {
       out.line(
@@ -1134,9 +1230,7 @@ final class LayoutEmitter {
       // A dual-mode custom View may overload the same setter with ImageAsset for plugins
       // and Drawable for a normal AAR. Normal mode must never synthesize CDN metadata for a
       // bitmap that remains owned by the host resource table.
-      return "context.getResources().getDrawable(X2cModule.identifier(\"drawable\", "
-          + javaString(name)
-          + "), context.getTheme())";
+      return drawableExpression(name);
     }
     throw new IllegalStateException("Unhandled X2C compiler case: " + type);
   }
@@ -1165,7 +1259,7 @@ final class LayoutEmitter {
   }
 
   private String roundedDimension(String value) {
-    return "Math.round(" + dimensionValueExpression(value) + ")";
+    return "px(" + dimensionValueExpression(value) + ")";
   }
 
   /** Runtime theme lookup for {@code ?android:attr/name}; {@code kind} is an X2cThemeAttributes method. */
@@ -1210,21 +1304,36 @@ final class LayoutEmitter {
   private String stringExpression(String value) {
     if (isFrameworkThemeAttribute(value)) return themeExpression("text", value);
     if (value.startsWith("@string/")) {
-      String name = referenceName(value, "string");
-      return pluginMode
-          ? "X2cModule.provider().getString(" + javaString(name) + ")"
-          : "X2cValues.Strings." + javaName(name);
+      return lookup("getString", referenceName(value, "string"));
     }
     return javaString(value);
+  }
+
+  /** Host strings may carry styled text, which only a CharSequence keeps. */
+  private String textExpression(String value) {
+    return !pluginMode && value.startsWith("@string/")
+        ? lookup("getText", referenceName(value, "string")) : stringExpression(value);
+  }
+
+  /**
+   * Plugin values are generated constants behind the module provider. In normal mode they stay in
+   * the host resource table and are read with the inflating Context, so host overrides, locale,
+   * night mode and theme apply exactly as they do for LayoutInflater.
+   */
+  private String lookup(String method, String name) {
+    return (pluginMode ? "X2cModule.provider()." : "X2cModule.values(context).")
+        + method + "(" + javaString(name) + ")";
+  }
+
+  private String contextLookup(String method, String name) {
+    return (pluginMode ? "X2cModule.provider()." : "X2cModule.values(context).")
+        + method + "(context, " + javaString(name) + ")";
   }
 
   private String colorValueExpression(String value) {
     if (isFrameworkThemeAttribute(value)) return themeExpression("color", value);
     if (value.startsWith("@color/")) {
-      String name = referenceName(value, "color");
-      return pluginMode
-          ? "X2cModule.provider().getColor(" + javaString(name) + ")"
-          : "X2cValues.Colors." + javaName(name);
+      return lookup("getColor", referenceName(value, "color"));
     }
     return String.format(Locale.ROOT, "0x%08X", parseColor(null, value));
   }
@@ -1232,13 +1341,7 @@ final class LayoutEmitter {
   private String colorStateListExpression(String value) {
     if (isFrameworkThemeAttribute(value)) return themeExpression("colorStateList", value);
     if (value.startsWith("@color/")) {
-      String name = referenceName(value, "color");
-      if (pluginMode) {
-        return "X2cModule.provider().getColorStateList(" + javaString(name) + ")";
-      }
-      if (model.colorSelectors.containsKey(name)) {
-        return "X2cColorStateLists." + javaName(name) + "()";
-      }
+      return lookup("getColorStateList", referenceName(value, "color"));
     }
     return "ColorStateList.valueOf(" + colorValueExpression(value) + ")";
   }
@@ -1253,10 +1356,7 @@ final class LayoutEmitter {
   private String booleanExpression(String value) {
     if (isFrameworkThemeAttribute(value)) return themeExpression("bool", value);
     if (value.startsWith("@bool/")) {
-      String name = referenceName(value, "bool");
-      return pluginMode
-          ? "X2cModule.provider().getBoolean(" + javaString(name) + ")"
-          : "X2cValues.Bools." + javaName(name);
+      return lookup("getBoolean", referenceName(value, "bool"));
     }
     return value;
   }
@@ -1264,12 +1364,9 @@ final class LayoutEmitter {
   private String integerExpression(String value) {
     if (isFrameworkThemeAttribute(value)) return themeExpression("integer", value);
     if (value.startsWith("@integer/")) {
-      String name = referenceName(value, "integer");
-      return pluginMode
-          ? "X2cModule.provider().getInteger(" + javaString(name) + ")"
-          : "X2cValues.Integers." + javaName(name);
+      return lookup("getInteger", referenceName(value, "integer"));
     }
-    return value;
+    return integerLiteral(value);
   }
 
   private String floatExpression(String value) {
@@ -1291,8 +1388,8 @@ final class LayoutEmitter {
       return integerExpression(value);
     }
     try {
-      Integer.decode(value);
-      return value;
+      return String.valueOf(value.startsWith("0x") || value.startsWith("0X")
+          ? Integer.decode(value) : Integer.valueOf(value));
     } catch (NumberFormatException ignored) {
       // Named flags are converted below.
     }
@@ -1387,28 +1484,16 @@ final class LayoutEmitter {
   }
 
   private String dimenReference(String value) {
-    String name = referenceName(value, "dimen");
-    return pluginMode
-        ? "X2cModule.provider().getDimension(context, " + javaString(name) + ")"
-        : "X2cValues.Dimens." + javaName(name) + "(context)";
+    return contextLookup("getDimension", referenceName(value, "dimen"));
   }
 
   private String drawableExpression(String name) {
-    return pluginMode
-        ? "X2cModule.provider().getDrawable(context, " + javaString(name) + ")"
-        : "X2cDrawables." + javaName(name) + "(context)";
+    return contextLookup("getDrawable", name);
   }
 
   private String optionalCompoundDrawable(String value) {
     if (value == null) return "null";
-    if (isFrameworkThemeAttribute(value)) return drawableValueExpression(value);
-    String name = referenceName(value, "drawable");
-    if (!pluginMode && model.bitmaps.containsKey(name)) {
-      return "context.getResources().getDrawable(X2cModule.identifier(\"drawable\", "
-          + javaString(name)
-          + "), context.getTheme())";
-    }
-    return drawableExpression(name);
+    return drawableValueExpression(value);
   }
 
   private String idExpression(String value) {

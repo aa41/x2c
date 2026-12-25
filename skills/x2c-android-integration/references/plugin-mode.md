@@ -80,7 +80,7 @@ Activity. Every `android.app.Activity` API is classified by the compiler's proxy
 Calls through a plugin-typed receiver or `super` fail the build when unsupported. Calls through an
 `android.app.Activity`-typed parameter in helpers get a runtime guard: for a plugin
 delegate the call is reported as `UNSUPPORTED_ACTIVITY_API` and runs on the host container. When running an API on the host container is
-genuinely correct, call `getContainerActivity().api(...)` explicitly. Plugin code must not call
+genuinely correct, call `X2C.frameworkActivity(activity).api(...)`. Plugin code must not call
 third-party SDKs directly; list the needed capabilities as host-provided interfaces instead.
 
 Back handling: apps targeting Android 16 do not receive `onBackPressed()` or `KEYCODE_BACK` on
@@ -212,7 +212,7 @@ a low-level API for hosts that manage delivery entirely themselves; it shares th
 - `activities.json` contains the expected registry, ABI, dependencies, and every annotated
   component, including each Activity `themeKey` and `windowProfile`.
 - `codegen.jar` and `activity-plugin.jar` contain classes only.
-- `codegen-dex.jar` contains a valid `classes.dex`, optional `lib/<abi>/lib*.so` entries, and no
+- `codegen-dex.jar` contains a valid `classes.dex` (plus `classesN.dex` above 64K methods), optional `lib/<abi>/lib*.so` entries, and no
   runtime or resource payload. With native code, `native-libs.json` covers the host process ABI.
 - A cold host process verifies, installs, loads, registers, and launches the plugin. Upgrade and
   rejection tests run in controlled fresh processes.

@@ -27,6 +27,8 @@ import org.xml.sax.helpers.DefaultHandler;
 /** Hardened XML parsing and resource-name/attribute validation helpers. */
 final class XmlSupport {
     static final String ANDROID_NS = "http://schemas.android.com/apk/res/android";
+    /** Design-time attributes; AAPT2 removes them as well. */
+    private static final String TOOLS_NS = "http://schemas.android.com/tools";
 
     private XmlSupport() {}
 
@@ -40,12 +42,15 @@ final class XmlSupport {
         String name = file.getName();
         int dot = name.lastIndexOf('.');
         name = dot < 0 ? name : name.substring(0, dot);
-        validateResourceName(name, file);
+        if (!name.matches("[a-z][a-z0-9_]*")) {
+            throw fail(file, "Resource file names must contain only lowercase a-z, 0-9 and _: " + name);
+        }
         return name;
     }
 
+    /** Names declared inside XML may use upper case ({@code @+id/tvTitle}), unlike file names. */
     static void validateResourceName(String name, File file) {
-        if (name == null || !name.matches("[a-z][a-z0-9_]*")) {
+        if (name == null || !name.matches("[A-Za-z_][A-Za-z0-9_]*")) {
             throw fail(file, "Invalid resource name: " + name);
         }
     }
@@ -78,10 +83,23 @@ final class XmlSupport {
                     throw error;
                 }
             });
-            return builder.parse(file);
+            Document document = builder.parse(file);
+            removeToolsAttributes(document.getDocumentElement());
+            return document;
         } catch (ParserConfigurationException | SAXException | IOException error) {
             throw fail(file, "Cannot parse XML: " + error.getMessage(), error);
         }
+    }
+
+    private static void removeToolsAttributes(Element element) {
+        NamedNodeMap attributes = element.getAttributes();
+        for (int index = attributes.getLength() - 1; index >= 0; index--) {
+            Node attribute = attributes.item(index);
+            if (TOOLS_NS.equals(attribute.getNamespaceURI())) {
+                element.removeAttributeNS(TOOLS_NS, attribute.getLocalName());
+            }
+        }
+        for (Element child : childElements(element)) removeToolsAttributes(child);
     }
 
     private static void disableExternalAccessProperties(DocumentBuilderFactory factory) {
@@ -109,7 +127,7 @@ final class XmlSupport {
                         + attribute.getNodeName());
             }
             String value = attribute.getNodeValue().trim();
-            if (value.startsWith("?attr/") || value.startsWith("?android:attr/")) {
+            if (value.startsWith("?")) {
                 throw fail(file, "Theme attribute references are not supported in strict JAR mode: " + value);
             }
         }

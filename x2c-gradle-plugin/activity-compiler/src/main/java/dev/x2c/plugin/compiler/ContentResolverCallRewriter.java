@@ -12,6 +12,11 @@ final class ContentResolverCallRewriter {
     private static final String CLIENT = "android/content/ContentProviderClient";
     private static final String HELPER = "dev/x2c/plugin/runtime/PluginContentResolver";
     private static final Set<String> SUPPORTED = supported();
+    private static final Set<String> CURSOR_APIS = new HashSet<String>(Arrays.asList(
+            "setNotificationUri(Landroid/content/ContentResolver;Landroid/net/Uri;)V",
+            "setNotificationUris(Landroid/content/ContentResolver;Ljava/util/List;)V",
+            "getNotificationUri()Landroid/net/Uri;",
+            "getNotificationUris()Ljava/util/List;"));
 
     private ContentResolverCallRewriter() {}
 
@@ -23,7 +28,14 @@ final class ContentResolverCallRewriter {
      * Static helper descriptor that replaces a supported resolver call, or null when the call is
      * unrelated. Unsupported URI and ProviderClient APIs fail closed.
      */
-    static String helperDescriptor(int opcode, String owner, String name, String descriptor) {
+    static String helperDescriptor(int opcode, String owner, String externalAncestor,
+            String name, String descriptor) {
+        if (CURSOR_APIS.contains(name + descriptor)
+                && externalAncestor.startsWith("android/database/")
+                && (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE)) {
+            // A Provider passes its virtual URI; the cursor registers an observer on it at once.
+            return "(Landroid/database/Cursor;" + descriptor.substring(1);
+        }
         if (CLIENT.equals(owner)) {
             throw new IllegalStateException(
                     "ContentProviderClient is not safely virtualized in class-only plugins: "
@@ -80,6 +92,7 @@ final class ContentResolverCallRewriter {
                 "notifyChange(Landroid/net/Uri;Landroid/database/ContentObserver;I)V",
                 "notifyChange(Ljava/util/Collection;Landroid/database/ContentObserver;I)V",
                 "registerContentObserver(Landroid/net/Uri;ZLandroid/database/ContentObserver;)V",
+                "unregisterContentObserver(Landroid/database/ContentObserver;)V",
                 "openInputStream(Landroid/net/Uri;)Ljava/io/InputStream;",
                 "openOutputStream(Landroid/net/Uri;)Ljava/io/OutputStream;",
                 "openOutputStream(Landroid/net/Uri;Ljava/lang/String;)Ljava/io/OutputStream;",

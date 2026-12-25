@@ -104,7 +104,7 @@ project. It defines the modules, artifacts, DSL, ownership, and runtime API shar
   is invalid and must never be used as fallback.
 - Plugin Activities may only call or override Activity APIs listed in the compiler's proxy table
   (references/plugin-mode.md "Activity API rules"). Never silence a proxy-table build failure with
-  reflection; use a supported API, `getContainerActivity()` where container semantics are correct,
+  reflection; use a supported API, `X2C.frameworkActivity(activity)` where container semantics are correct,
   or extend the table together with runtime support and an ABI bump. Screens with internal back state
   need `OnBackInvokedCallback` for Android 16+ in addition to `onBackPressed()`.
 - Plugin classes must not rely on Java 8 desugaring of host-owned interfaces: implement every

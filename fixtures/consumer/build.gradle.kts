@@ -119,8 +119,8 @@ val componentShowcaseComponentReport = layout.projectDirectory.file(
 )
 // These versions are part of the signed plugin identity. Increase the matching value whenever
 // that payload changes; SignedPluginInstaller intentionally rejects version reuse with new bytes.
-val layoutShowcaseVersionCode = 33L
-val componentShowcaseVersionCode = 30L
+val layoutShowcaseVersionCode = 34L
+val componentShowcaseVersionCode = 31L
 
 android {
     namespace = "dev.x2c.fixture.consumer"

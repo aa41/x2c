@@ -373,7 +373,7 @@ final class PluginDependencyClosure {
 
     private static boolean isPlatformClass(String name) {
         return name.startsWith("java/")
-                || name.startsWith("javax/")
+                || name.matches("javax/(?:crypto|microedition|net|security|sql|xml)/.*")
                 || name.startsWith("android/")
                 || name.startsWith("dalvik/")
                 || name.startsWith("org/xml/")
@@ -430,7 +430,8 @@ final class PluginDependencyClosure {
 
     private static String displayName(File file) {
         Path path = file.toPath().toAbsolutePath().normalize();
-        for (int index = 1; index < path.getNameCount(); index++) {
+        // The innermost build directory belongs to the module; a checkout may live below another.
+        for (int index = path.getNameCount() - 1; index > 0; index--) {
             if ("build".equals(path.getName(index).toString())) {
                 return path.getName(index - 1) + "/" + file.getName();
             }

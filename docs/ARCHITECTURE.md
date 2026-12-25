@@ -16,7 +16,7 @@ X2C 的核心目标不是复刻完整 Android resource table，而是在一个�
 
 - 将多个 `res/layout/*.xml` 编译为类型化 Java View 构建代码；
 - 将受支持的 values、color 和 drawable 编译为 Java provider；
-- plugin 模式最终只交付 `classes.dex`，不包含 `res/`、resource table、assets 或 Manifest；
+- plugin 模式最终只交付 DEX（`classes.dex`，超过 64K 方法时自动分包），不包含 `res/`、resource table、assets 或 Manifest；
 - normal 模式生成标准 AAR，保留 Android 原生资源、Manifest merge 和组件创建语义；
 - 动态插件通过标准 `DexClassLoader` 加载，不 Hook `ActivityThread`、`Instrumentation` 或隐藏字段；
 - 构建期转换 Activity、Service、BroadcastReceiver、ContentProvider，并生成直接构造 registry；
@@ -63,11 +63,11 @@ X2C 的核心目标不是复刻完整 Android resource table，而是在一个�
 
 | Module | 宿主归属 | 职责 |
 |---|---|---|
-| `x2c-runtime` | 唯一 `implementation` | `X2C` 初始化与模块注册、`X2cResources`、图片 SPI、`PluginClassLoader` |
+| `x2c-runtime` | 唯一 `implementation` | `X2C` 初始化与模块注册、`X2cResources`、图片 SPI、`X2cRouter`、`PluginClassLoader`；依赖 `x2c-plugin-api` |
 | `x2c-plugin-api` | 宿主持有；插件/业务 base 使用 `compileOnly` | 四类组件 annotation、metadata、launchMode 和 registry contract |
 | `x2c-plugin-base` | 宿主 `implementation` | 四类插件 delegate 公共根；禁止打入插件 payload |
 | `x2c-plugin-loader` | 宿主 `implementation` | descriptor、RSA 验签、SHA-256、防降级、私有文件安装与 ClassLoader 创建 |
-| `x2c-plugin-runtime` | 宿主 `implementation` | 四大组件 manager、PluginContext、宿主 Manifest 容器、Intent/URI 路由 |
+| `x2c-plugin-runtime` | 宿主 `implementation` | 四大组件 manager、PluginContext、宿主 Manifest 容器、Intent 路由，以及 `X2cRouter` 打开下发插件的实现 |
 
 ### 3.3 Fixture 模块
 
@@ -133,7 +133,7 @@ resource scan
   → codegen-dex.jar
 ```
 
-最终 `codegen-dex.jar` 包含一个 `classes.dex`，以及可选的 `lib/<abi>/lib*.so`（见 6.5）。它不能包含：
+最终 `codegen-dex.jar` 包含 `classes.dex`（超过 64K 方法时另有 `classes2.dex` 等），以及可选的 `lib/<abi>/lib*.so`（见 6.5）。它不能包含：
 
 - `res/` 或 `resources.arsc`；
 - Android Manifest；
@@ -159,7 +159,7 @@ normal 模式保留 AGP/AAPT2 资源流水线：
 |---|---|---|
 | `codegen.jar` | JVM `.class` | 构建中间物、静态审计和 D8 输入 |
 | `activity-plugin.jar` | 已完成组件转换的 JVM `.class` | 最终 D8 输入、组件审计边界 |
-| `codegen-dex.jar` | 单个 `classes.dex` 与可选的 `lib/<abi>/lib*.so` | Android 动态加载发布物 |
+| `codegen-dex.jar` | DEX 文件与可选的 `lib/<abi>/lib*.so` | Android 动态加载发布物 |
 | `*.aar` | class、res、Manifest 和资源表 | normal 模式标准 Android library |
 | `report.json` | 资源模式、符号、布局、asset 等 | 构建审计 |
 | `activities.json` | 组件、依赖闭包、ownership、digest | 组件审计和 descriptor 输入 |
@@ -782,22 +782,24 @@ bash ./scripts/verify-plugin-showcases.sh
 ```
 
 JVM 单元测试统一为 JUnit 4（各模块 `test` 及 `lifecycleTest`、`runtimeCoreTest`、`activityApiPolicyTest`），
-`verify.sh` 通过 `scripts/junit-summary.py` 汇总 JUnit XML，任一用例失败或没有用例运行即失败。当前 149 个用例：
+`verify.sh` 通过 `scripts/junit-summary.py` 汇总 JUnit XML，任一用例失败或没有用例运行即失败。当前 224 个用例（`x2c-plugin-runtime` 的单元测试在 debug/release 各跑一遍）：
 
 | 套件 | 用例 | 覆盖 |
 |---|---:|---|
-| `ResourceCompilerSelfTest` | 64 | 解析、AAPT2 文本规则、R2/host ID、多 layout、View/LayoutParams/custom view、values/drawable、bitmap lock、fail-closed |
+| `ResourceCompilerSelfTest` | 72 | 解析、超大资源集与 2000 个 View 的布局拆分、AAPT2 文本规则、R2/host ID、多 layout、View/LayoutParams/custom view、values/drawable、bitmap lock、fail-closed |
 | `ActivityJarTransformerSelfTest` | 18 | 组件基类转换、final API bridge、方法引用、Activity API 代理表、依赖闭包、direct registry |
 | `DesugaringBoundaryVerifierSelfTest` | 11 | 宿主接口 default/static/lambda/super 调用的脱糖边界 |
 | `ResourceNameVerifierTest` | 11 | 资源名检查：拼写错误、多宿主版本、可选探测、句柄来源、数据流与动态名称 |
 | `NativeLibraryVerifierSelfTest` | 5 | 插件 so：ABI/ELF 架构、16 KB 对齐、`DT_NEEDED` 白名单、目录布局、native 方法必须有 so（合成 ELF，无需 NDK） |
 | `PluginCrashGuardTest` | 6 | 连续崩溃熔断：按页面隔离、冷却重试、版本隔离、损坏记录 |
-| `PluginRepositorySelfTest` | 14 | 下发：配置门禁、续传、篡改、超时、降级/签名/ABI、配额、清理、兜底（本地 HTTP 服务端）；so 按进程 ABI 解压、篡改恢复与拒绝 |
+| `PluginRepositorySelfTest` | 16 | 下发：配置门禁、续传、篡改、超时、降级/签名/ABI、配额、清理、兜底（本地 HTTP 服务端）；so 按进程 ABI 解压、篡改恢复与拒绝 |
 | `ActivityLifecycleRegistryTest` / `X2cImagesTest` | 12 / 7 | 生命周期回调身份与顺序（API 21/28/29/35）、图片请求生命周期（Android doubles） |
-| `PluginSlotAllocatorTest` / `PluginServiceSlotsTest` / `ActivityApiPolicyTest` | 12 / 5 / 1 | slot 分配、池满降级与进程死亡恢复；代理表与 runtime、compileSdk 一致性 |
+| `PluginSlotAllocatorTest` / `PluginServiceSlotsTest` / `ActivityApiPolicyTest` | 12 / 5 / 2 | slot 分配、池满降级与进程死亡恢复；代理表与 runtime、compileSdk 一致性 |
 | `PluginHostConfigTest` / `PluginDescriptorSelfTest` | 3 / 1 | 主题表契约；descriptor canonical bytes 与签名 |
 | `PublicApiSafetyTest` | 4 | 用空参数逐个调用全部公开入口（init 前后各一遍），任何非受检异常都算失败；新增公开方法自动纳入 |
 | `PluginRoutesTest` | 6 | 路由解析与匹配 |
+| `ModeParityTest` | 9 | 两种模式行为一致；没有 `x2c-plugin-runtime` 时路由仍可用 |
+| `TransformedSourceTest` / `DexJarTaskTest` | 7 / 2 | 转换后的真实源码通过 JVM 校验；D8 打包与多 DEX |
 
 构建与设备验证：
 

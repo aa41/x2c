@@ -28,6 +28,7 @@ public abstract class PluginContainerActivity extends Activity
     private int pluginConfigChanges;
     private Configuration lastConfiguration;
     private boolean pluginThemeActive;
+    private int pluginThemeId;
     private Resources.Theme bootstrapTheme;
     /** Owned by PluginActivityManager: this instance is counted as a live user of its slot. */
     boolean slotCounted;
@@ -119,12 +120,19 @@ public abstract class PluginContainerActivity extends Activity
                     PluginActivityManager.pluginIdOrNull(getIntent()), rejected, this);
             return;
         }
+        pluginThemeId = resId;
         super.setTheme(resId);
+    }
+
+    /** Host style currently applied for the plugin page. */
+    final int pluginThemeId() {
+        return pluginThemeId;
     }
 
     private void activatePluginTheme(int styleResId) {
         PluginThemeRegistry.requireRegisteredStyle(styleResId, isTranslucentContainer());
         pluginThemeActive = true;
+        pluginThemeId = styleResId;
         bootstrapTheme = null;
         try {
             super.setTheme(styleResId);

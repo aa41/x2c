@@ -40,6 +40,7 @@ final class ActivityApiPolicy {
 
     static final String SNAPSHOT_RESOURCE = "activity-api.txt";
     static final String POLICY_RESOURCE = "plugin-activity-api.txt";
+    static final String RESERVED_RESOURCE = "plugin-reserved-methods.txt";
 
     private final Map<String, ActivityMethod> activityMethods;
     private final Map<String, Kind> kinds;
@@ -105,7 +106,7 @@ final class ActivityApiPolicy {
         return "Unsupported Activity API on a plugin Activity: " + signature + " in " + context
                 + ". " + (reason != null ? reason
                 : "The plugin delegate is not attached by the framework and the host container "
-                        + "does not proxy this API. Call getContainerActivity()."
+                        + "does not proxy this API. Call it on X2C.frameworkActivity(activity)."
                         + signature.substring(0, signature.indexOf('('))
                         + "(...) explicitly if running it on the host container is correct.");
     }
@@ -149,6 +150,20 @@ final class ActivityApiPolicy {
             }
             if (kind == Kind.DENY) reasons.put(parts[1], parts[2]);
         }
+    }
+
+    /** Final methods the runtime root of {@code component} (Activity, Service, ...) adds. */
+    static java.util.Set<String> reservedMethods(String component) {
+        java.util.Set<String> result = new java.util.HashSet<String>();
+        try {
+            for (String line : lines(RESERVED_RESOURCE)) {
+                String[] parts = line.split(" ", 2);
+                if (parts[0].equals(component)) result.add(parts[1]);
+            }
+        } catch (IOException missing) {
+            throw new IllegalStateException(missing);
+        }
+        return result;
     }
 
     private static java.util.List<String> lines(String resource) throws IOException {

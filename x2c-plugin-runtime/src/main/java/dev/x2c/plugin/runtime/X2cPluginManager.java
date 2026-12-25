@@ -58,6 +58,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * never replaced in-process; newer configured versions activate on the next cold start.</p>
  */
 public final class X2cPluginManager {
+    static {
+        DeliveredPluginRoutes.register();
+    }
+
     /** Receives the configuration result on the main thread. */
     public interface Callback {
         void onResult(PluginRepository.SyncResult result);

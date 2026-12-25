@@ -23,6 +23,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Test;
 
 /** End-to-end delivery tests against a local HTTP server; no Android runtime required. */
@@ -113,6 +115,45 @@ public final class PluginRepositorySelfTest {
 
     @Test public void throwingHostDownloaderFailsTheSpecOnly() throws Exception {
         throwingHostDownloaderFailsTheSpecOnly(new File(root, "downloader"));
+    }
+
+    @Test public void jsonEntriesAreParsedAndABrokenOneOnlyDisablesItself() throws Exception {
+        byte[] payload = payload(70);
+        PluginSpec expected = spec(70, payload, "ok", null);
+        JSONObject entry = new JSONObject()
+                .put("pluginId", PLUGIN).put("versionCode", 70).put("size", payload.length)
+                .put("payloadUrl", expected.payloadUrl)
+                .put("descriptor", java.util.Base64.getEncoder().encodeToString(
+                        expected.descriptorBytes))
+                .put("signature", java.util.Base64.getEncoder().encodeToString(expected.signature))
+                // Servers commonly serialize an absent optional field as null.
+                .put("entryClass", JSONObject.NULL);
+        JSONObject wrongVersion = new JSONObject(entry.toString()).put("versionCode", 71);
+        JSONObject brokenBase64 = new JSONObject(entry.toString()).put("descriptor", "%");
+        EVENTS.clear();
+        List<PluginSpec> specs = PluginSpec.fromJson(new JSONArray()
+                .put(wrongVersion).put("not an object").put(brokenBase64)
+                .put(new JSONObject()).put(entry));
+        require(specs.size() == 1, "Only the valid entry is kept: " + specs);
+        require(expected.equals(specs.get(0)), "Parsed entry equals the built spec");
+        require(specs.get(0).entryClassName == null, "JSON null is not a class name");
+        require(specs.get(0).payloadSize == payload.length, "Size is parsed");
+        int reported = 0;
+        for (X2cEvent event : EVENTS) if ("CONFIG_INVALID".equals(event.errorCode)) reported++;
+        require(reported == 4, "Every skipped entry is reported: " + EVENTS);
+
+        require(PluginSpec.fromJson((JSONArray) null) == null, "No answer stays no answer");
+        require(PluginSpec.fromJson(new JSONArray()).isEmpty(), "Empty array disables plugins");
+    }
+
+    @Test public void publisherKeyIsReadFromPemOrBase64() {
+        String base64 = java.util.Base64.getMimeEncoder().encodeToString(
+                publisher.getPublic().getEncoded());
+        String pem = "-----BEGIN PUBLIC KEY-----\n" + base64 + "\n-----END PUBLIC KEY-----\n";
+        require(publisher.getPublic().equals(PluginSignatureVerifier.publicKey(base64)), "Base64");
+        require(publisher.getPublic().equals(PluginSignatureVerifier.publicKey(pem)), "PEM");
+        require(PluginSignatureVerifier.publicKey("AAAA") == null, "Unusable key");
+        require(PluginSignatureVerifier.publicKey(null) == null, "Missing key");
     }
 
     private static void corruptRecordsFailClosedWithoutThrowing(File root) throws Exception {

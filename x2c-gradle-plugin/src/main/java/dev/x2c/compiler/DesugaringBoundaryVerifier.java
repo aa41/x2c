@@ -119,8 +119,12 @@ public final class DesugaringBoundaryVerifier {
         Set<String> visitedClasses = new HashSet<String>();
         while (current != null && visitedClasses.add(current)) {
             ClassShape type = payload.get(current);
-            // A host or platform superclass already carries its own forwarders.
-            if (type == null) break;
+            if (type == null) {
+                // A host or platform superclass already carries its own forwarders, and its own
+                // implementations also answer for interfaces the payload class repeats.
+                addHostImplementations(current, covered);
+                break;
+            }
             covered.addAll(type.concreteMethods);
             interfaces.addAll(type.interfaces);
             current = type.superName;
@@ -150,6 +154,18 @@ public final class DesugaringBoundaryVerifier {
                         + method.getKey() + " from host interface " + dotted(method.getValue())
                         + "; implement it explicitly");
             }
+        }
+    }
+
+    private void addHostImplementations(String name, Set<String> covered) throws IOException {
+        Set<String> visited = new HashSet<String>();
+        String current = name;
+        while (current != null && visited.add(current)) {
+            ClassShape host = hostShape(current);
+            if (host == null) return;
+            covered.addAll(host.concreteMethods);
+            for (String implemented : host.interfaces) covered.addAll(hostDefaults(implemented));
+            current = host.superName;
         }
     }
 

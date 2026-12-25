@@ -24,7 +24,8 @@ X2C.init(
 直接 `R.style` 注册优先；字符串注册只允许宿主本地 style entry，并仅在首次初始化时调用一次
 `Resources.getIdentifier(name, "style", hostPackage)`。名称解析的 style 在开启资源裁剪时需要静态引用或
 `tools:keep`。宿主已有的原生 Style 可直接注册，无需修改 parent；也可以继承
-`X2cPluginContainer.Opaque` 或 `X2cPluginContainer.Translucent`。缺少默认/keyed 主题、名称不存在、ID
+`X2cPluginContainer.Opaque` 或 `X2cPluginContainer.Translucent`。未声明 `themeKey` 且宿主没有配置默认主题时，使用与
+容器 Profile 匹配的 SDK 内置样式。缺少 keyed 主题、名称不存在、ID
 不是 style、Profile 不匹配，或 floating/NoDisplay/ActionBar 结构都会 fail closed：
 该 style 不注册并上报 `x2c.plugin.theme` / `THEME_REJECTED`，宿主启动不受影响，只有依赖它的插件加载失败。插件 Manifest 中的
 Activity theme 不参与协议。全部 qualifier 变体必须保持相同 Profile；style ID 只解析一次，runtime 会在
@@ -51,7 +52,7 @@ Activity theme 不参与协议。全部 qualifier 变体必须保持相同 Profi
 - `pluginActivity.startActivity(...)`、插件 Activity/Service Context 上的组件调用继续保留已有路由。
 - `getApplicationContext().startActivity/startService/sendBroadcast(...)` 是宿主 Android 调用，不携带插件身份。插件目标必须使用公共 PluginActivityManager、PluginServiceManager、PluginReceiverManager 等明确的插件路由 API。
 - 资源仍通过 `X2C.resources(context, MyBusinessClass.class)` 获取。宿主 Application 不能用于推断资源属于哪个插件。
-- 需要 Application 的 SDK 可接收 `X2C.hostApplication()`。需要系统真实 Activity 的 SDK，应在插件场景接收 `PluginActivity.getContainerActivity()`。直接注册在宿主 Application 上的系统生命周期回调仍观察容器；需要业务 Activity 身份的回调使用下面的显式桥接入口。
+- 需要 Application 的 SDK 可接收 `X2C.hostApplication()`。需要系统真实 Activity 的 SDK，应接收 `X2C.frameworkActivity(activity)`。直接注册在宿主 Application 上的系统生命周期回调仍观察容器；需要业务 Activity 身份的回调使用下面的显式桥接入口。
 
 ## 统一 Activity 生命周期注册入口
 

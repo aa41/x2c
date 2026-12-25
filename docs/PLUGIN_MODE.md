@@ -66,7 +66,7 @@ x2c {
   业务类由 PluginClassLoader 自动回退宿主，无需声明专用注解。必须随插件隔离的实现才放入 `include`。
 - `AndroidManifest.xml` 不声明插件 Activity、Service、Receiver 或 Provider。系统只认识 runtime AAR 预声明的非导出代理容器。
 - 每个同时加载的 JAR 必须使用唯一 `x2c.pluginId` 和唯一 `x2c.generatedPackage`。
-- 位图必须经过不可变 asset lock/CDN 流程；最终 `codegen.jar` 只能包含 class，DEX JAR 只能包含 `classes.dex`。
+- 位图必须经过不可变 asset lock/CDN 流程；最终 `codegen.jar` 只能包含 class，DEX JAR 只能包含 `classes.dex`（超过 64K 方法时另有 `classes2.dex` 等）和 `lib/<abi>/*.so`。
 - 仅 plugin 模式会启用 plugin-first Provider：string/color/bool/integer/dimen/fraction/array/drawable
   已由插件声明时使用插件 generated class/CDN，插件未声明时才回退宿主 `Resources`。`id/layout` 永远
   保持 synthetic ID，不回退宿主。插件 bitmap 始终走 CDN；宿主独有 drawable 通过
@@ -110,7 +110,12 @@ unzip -l library/build/outputs/x2c/release/codegen-dex.jar
   `themeKey`，也不需要 `PluginHostConfig`。
 - `R2` 是无状态查询 facade，通过模块 Provider/宿主 `Resources` 解析最终资源 ID；没有 `R2.init()`。
 - 不安装 plugin-first wrapper，也不执行插件/宿主资源分派逻辑；资源行为完全由标准 AAR 合并后的
-  Android `Resources` 决定。
+  Android `Resources` 决定。即使 `x2cEnable=true`，也只有布局被编译成代码：字符串、颜色、尺寸、drawable 等在运行时用
+  inflate 的 Context 读取，因此宿主同名覆盖、`values-*`/`drawable-*` 限定符、深色模式、vector 和 9-patch 都按原生生效；
+  build type/flavor 的同名布局按 source set 优先级取后者。限定符布局（如 `layout-land`）无法编译成代码，构建会提示
+  为该模块设置 `x2cEnable=false`。
+- 单个布局不受 Java 方法 64 KB 上限的限制：很大的布局会自动拆成多个私有方法，两种模式相同。
+- 宿主开启 R8 时无需额外规则，`x2c-runtime` 自带生成模块的 keep 规则。
 - 不需要 asset lock，也不应运行 `x2c<Variant>Jar`/`x2c<Variant>DexJar`；两者都会明确失败，因为 normal class 不能脱离宿主 resource table。若误运行组件转换 task，也会报错 `Android component transformation requires x2c.pluginMode=true`。
 - 双模式 module 可以保留 `dev.x2c.activity-plugin`，normal 路径不会依赖或执行转换 task；此时 framework
   仍根据合并后的 Manifest 创建组件。直接误执行转换/JAR/DEX JAR task 会在执行期明确失败。
@@ -123,6 +128,22 @@ unzip -l library/build/outputs/aar/library-release.aar
 ```
 
 报告必须包含 `"mode": "HOST_RESOURCE_IDS"`，AAR 中应存在预期的 `res/layout`、`res/values`、drawable 和 Manifest 组件。
+
+## 两种模式共用的业务 API
+
+下列写法在两种模式下行为一致，业务源码不需要按模式分目录：
+
+| 需求 | 统一写法 |
+|---|---|
+| 设置/加载布局、读取资源 | `X2C.setContentView(...)`、`X2C.resources(context, Xxx.class)` |
+| 复数 | `res.getQuantityString(name, count, args...)` |
+| 加载图片 | `res.loadImage(view, name[, listener])`，名称不存在时回调 `onFailure` |
+| 打开页面 | `X2cRouter.open(context, "x2c://<pluginId>/<route>")`；AAR 模式由宿主 `registerBundledRoute` |
+| 需要系统真实 Activity | `X2C.frameworkActivity(activity)` |
+| 生命周期监听 | `X2C.registerActivityLifecycleCallbacks(Xxx.class, callbacks)` |
+
+这些 API（包括 `X2cRouter` 和组件注解）都在 `x2c-runtime` 中，AAR 只需要依赖它。只有要加载下发插件的宿主才依赖
+`x2c-plugin-runtime`，它带有 128 个容器 Activity 声明；没有它时，未登记的插件路由回调 `NOT_CONFIGURED`。
 
 ## 单 module 双模式时还必须切换的内容
 

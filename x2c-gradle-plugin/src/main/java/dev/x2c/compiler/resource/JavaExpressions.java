@@ -42,7 +42,21 @@ final class JavaExpressions {
     }
 
     static String roundedDimensionExpression(DimensionValue value) {
-        return value == null ? "0" : "Math.round(" + dimensionExpression(value) + ")";
+        return value == null ? "0" : "px(" + dimensionExpression(value) + ")";
+    }
+
+    /** Android reads {@code 010} as decimal; Java source would read it as octal. */
+    static String integerLiteral(String value) {
+        return Integer.toString(Integer.parseInt(value));
+    }
+
+    /** {@code TypedValue.complexToDimensionPixelSize}: a non-zero size never rounds to nothing. */
+    static void emitPixelRounding(JavaSource out) {
+        out.blank();
+        out.open("private static int px(float value)");
+        out.line("int rounded = (int) (value >= 0f ? value + 0.5f : value - 0.5f);");
+        out.line("return rounded != 0 || value == 0f ? rounded : value > 0f ? 1 : -1;");
+        out.close();
     }
 
     static String gradientOrientation(int angle) {
@@ -69,7 +83,7 @@ final class JavaExpressions {
     static String integerValueExpression(String value) {
         return value.startsWith("@integer/")
                 ? "X2cValues.Integers." + javaName(referenceName(value, "integer"))
-                : value;
+                : integerLiteral(value);
     }
 
     static String generatedIdExpression(String value, boolean pluginMode) {
@@ -118,7 +132,9 @@ final class JavaExpressions {
                 "continue", "default", "do", "double", "else", "enum", "extends", "final", "finally", "float",
                 "for", "goto", "if", "implements", "import", "instanceof", "int", "interface", "long", "native",
                 "new", "package", "private", "protected", "public", "return", "short", "static", "strictfp", "super",
-                "switch", "synchronized", "this", "throw", "throws", "transient", "try", "void", "volatile", "while")).contains(resourceName)) {
+                "switch", "synchronized", "this", "throw", "throws", "transient", "try", "void", "volatile", "while",
+                // Literals, and package roots that generated code spells out in full.
+                "true", "false", "null", "java", "android", "dev")).contains(resourceName)) {
             return resourceName + "_";
         }
         return resourceName;

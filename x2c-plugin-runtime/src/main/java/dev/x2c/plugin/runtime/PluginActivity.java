@@ -27,6 +27,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import dev.x2c.runtime.X2cActivityLifecycle;
 
 /**
  * Compile-time replacement superclass for plugin Activities.
@@ -35,7 +36,8 @@ import android.view.Window;
  * operation is delegated to the real manifest-declared container Activity.</p>
  */
 @SuppressLint("MissingSuperCall") // Framework super calls are forwarded through the container.
-public abstract class PluginActivity extends Activity {
+public abstract class PluginActivity extends Activity
+        implements X2cActivityLifecycle.ContainedActivity {
     private PluginContainerActivity container;
     private String pluginId;
     private String targetClassName;
@@ -43,6 +45,12 @@ public abstract class PluginActivity extends Activity {
     private boolean destroyed;
     private boolean attachingBaseContext;
     private boolean baseContextAttached;
+    private LayoutInflater layoutInflater;
+    /** Set by applyOverrideConfiguration. */
+    private Context overrideContext;
+    private Resources.Theme ownTheme;
+    private Resources ownThemeResources;
+    private int ownThemeId;
 
     final void attachPlugin(
             PluginContainerActivity container,
@@ -84,7 +92,7 @@ public abstract class PluginActivity extends Activity {
         baseContextAttached = true;
     }
 
-    public final Activity getContainerActivity() {
+    @Override public final Activity getContainerActivity() {
         return requireContainer();
     }
 
@@ -94,7 +102,10 @@ public abstract class PluginActivity extends Activity {
     }
 
     @Override public Object getSystemService(String name) {
-        return requireContainer().getSystemService(name);
+        // LayoutInflater.from(this) must create Views whose getContext() is this Activity; the
+        // container's own inflater would hand them a Context that cannot route plugin Intents.
+        return LAYOUT_INFLATER_SERVICE.equals(name)
+                ? getLayoutInflater() : requireContainer().getSystemService(name);
     }
 
     public final String getPluginId() {
@@ -152,12 +163,35 @@ public abstract class PluginActivity extends Activity {
         return targetClassName;
     }
 
+    /**
+     * The container's Resources, unless the page supplied its own configuration: a Context wrapped
+     * in attachBaseContext (for example an in-app language switch) or applyOverrideConfiguration.
+     */
     @Override public Resources getResources() {
-        return requireContainer().getResources();
+        requireContainer();
+        if (overrideContext != null) return overrideContext.getResources();
+        return baseContextAttached
+                ? getBaseContext().getResources() : requireContainer().getResources();
     }
 
     @Override public Resources.Theme getTheme() {
-        return requireContainer().getTheme();
+        PluginContainerActivity host = requireContainer();
+        Resources resources = getResources();
+        if (resources == host.getResources()) return host.getTheme();
+        int styleResId = host.pluginThemeId();
+        if (ownTheme == null || ownThemeResources != resources || ownThemeId != styleResId) {
+            ownTheme = resources.newTheme();
+            ownTheme.applyStyle(styleResId, true);
+            ownThemeResources = resources;
+            ownThemeId = styleResId;
+        }
+        return ownTheme;
+    }
+
+    @Override public void applyOverrideConfiguration(Configuration overrideConfiguration) {
+        requireContainer();
+        overrideContext = overrideConfiguration == null ? null
+                : getBaseContext().createConfigurationContext(overrideConfiguration);
     }
 
     @Override public void setTheme(int resId) {
@@ -168,8 +202,12 @@ public abstract class PluginActivity extends Activity {
         return requireContainer().getWindow();
     }
 
+    /** One instance per Activity, so a factory set on it stays effective like on a native one. */
     @Override public LayoutInflater getLayoutInflater() {
-        return requireContainer().getLayoutInflater().cloneInContext(this);
+        if (layoutInflater == null) {
+            layoutInflater = requireContainer().getLayoutInflater().cloneInContext(this);
+        }
+        return layoutInflater;
     }
 
     @Override public MenuInflater getMenuInflater() {
@@ -528,7 +566,8 @@ public abstract class PluginActivity extends Activity {
     final void performPause() { onPause(); }
     final void performStop() { onStop(); }
     final void performDestroy() { destroyed = true; onDestroy(); }
-    final void performNewIntent(Intent intent) { setIntent(intent); onNewIntent(intent); }
+    /** Like Android, getIntent() keeps the launch Intent until the page calls setIntent(). */
+    final void performNewIntent(Intent intent) { onNewIntent(intent); }
     final void performSaveInstanceState(Bundle state) { onSaveInstanceState(state); }
     final void performRestoreInstanceState(Bundle state) { onRestoreInstanceState(state); }
     final void performActivityResult(int requestCode, int resultCode, Intent data) {

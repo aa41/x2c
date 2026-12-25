@@ -22,27 +22,36 @@ final class DrawableSourceGenerator {
             ShapeDrawable shape = item.getValue();
             out.blank();
             out.open("public static Drawable " + javaName(item.getKey()) + "(Context context)");
-            if (hasShapePadding(shape)) {
+            // android:useLevel on a ring defaults to true: the sweep follows the drawable level and
+            // is empty at level 0. There is no public setter for it, and hosts such as ImageView
+            // reset the level, so a full ring keeps its level pinned at the maximum.
+            boolean fullRing = shape.shape.equals("ring") && Boolean.FALSE.equals(shape.useLevel);
+            if (hasShapePadding(shape) || fullRing) {
                 out.open("GradientDrawable drawable = new GradientDrawable() ");
-                out.line("@Override public boolean getPadding(android.graphics.Rect padding) {");
-                out.indent();
-                out.line("padding.set(" + roundedDimensionExpression(shape.paddingLeft) + ", "
-                        + roundedDimensionExpression(shape.paddingTop) + ", "
-                        + roundedDimensionExpression(shape.paddingRight) + ", "
-                        + roundedDimensionExpression(shape.paddingBottom) + ");");
-                out.line("return true;");
-                out.unindent();
-                out.line("}");
+                if (hasShapePadding(shape)) {
+                    out.line("@Override public boolean getPadding(android.graphics.Rect padding) {");
+                    out.indent();
+                    out.line("padding.set(" + roundedDimensionExpression(shape.paddingLeft) + ", "
+                            + roundedDimensionExpression(shape.paddingTop) + ", "
+                            + roundedDimensionExpression(shape.paddingRight) + ", "
+                            + roundedDimensionExpression(shape.paddingBottom) + ");");
+                    out.line("return true;");
+                    out.unindent();
+                    out.line("}");
+                }
+                if (fullRing) {
+                    out.open("@Override protected boolean onLevelChange(int level)");
+                    out.line("return level == 10000 ? super.onLevelChange(level) : setLevel(10000);");
+                    out.close();
+                }
                 out.closeWith(";");
+                if (fullRing) out.line("drawable.setLevel(10000);");
             } else {
                 out.line("GradientDrawable drawable = new GradientDrawable();");
             }
             out.line("drawable.setShape(GradientDrawable." + shape.shape.toUpperCase(Locale.ROOT) + ");");
             if (shape.dither != null) {
                 out.line("drawable.setDither(" + shape.dither + ");");
-            }
-            if (shape.useLevel != null) {
-                out.line("drawable.setUseLevel(" + shape.useLevel + ");");
             }
             if (shape.solidColor != null) {
                 out.line("drawable.setColor(" + colorExpression(shape.solidColor) + ");");
@@ -63,16 +72,16 @@ final class DrawableSourceGenerator {
             }
             if (shape.strokeWidth != null) {
                 if (shape.dashWidth != null) {
-                    out.line("drawable.setStroke(Math.round(" + dimensionExpression(shape.strokeWidth) + "), "
+                    out.line("drawable.setStroke(px(" + dimensionExpression(shape.strokeWidth) + "), "
                             + colorExpression(shape.strokeColor) + ", " + dimensionExpression(shape.dashWidth) + ", "
                             + dimensionExpression(shape.dashGap) + ");");
                 } else {
-                    out.line("drawable.setStroke(Math.round(" + dimensionExpression(shape.strokeWidth) + "), "
+                    out.line("drawable.setStroke(px(" + dimensionExpression(shape.strokeWidth) + "), "
                             + colorExpression(shape.strokeColor) + ");");
                 }
             }
             if (shape.width != null && shape.height != null) {
-                out.line("drawable.setSize(Math.round(" + dimensionExpression(shape.width) + "), Math.round("
+                out.line("drawable.setSize(px(" + dimensionExpression(shape.width) + "), px("
                         + dimensionExpression(shape.height) + "));");
             }
             if (shape.gradientStart != null) {
@@ -102,12 +111,12 @@ final class DrawableSourceGenerator {
                 }
             }
             if (shape.innerRadius != null) {
-                out.line("drawable.setInnerRadius(Math.round(" + dimensionExpression(shape.innerRadius) + "));");
+                out.line("drawable.setInnerRadius(px(" + dimensionExpression(shape.innerRadius) + "));");
             } else if (shape.innerRadiusRatio != null) {
                 out.line("drawable.setInnerRadiusRatio(" + floatLiteral(Float.toString(shape.innerRadiusRatio)) + ");");
             }
             if (shape.thickness != null) {
-                out.line("drawable.setThickness(Math.round(" + dimensionExpression(shape.thickness) + "));");
+                out.line("drawable.setThickness(px(" + dimensionExpression(shape.thickness) + "));");
             } else if (shape.thicknessRatio != null) {
                 out.line("drawable.setThicknessRatio(" + floatLiteral(Float.toString(shape.thicknessRatio)) + ");");
             }
@@ -235,6 +244,10 @@ final class DrawableSourceGenerator {
                     out.line("drawable.setPivotXRelative(" + value.pivotX.relative + ");");
                     out.line("drawable.setPivotY(" + floatLiteral(Float.toString(value.pivotY.value)) + ");");
                     out.line("drawable.setPivotYRelative(" + value.pivotY.relative + ");");
+                    // XML inflation starts at fromDegrees; the setters only take effect with the next
+                    // level change.
+                    out.line("drawable.setLevel(1);");
+                    out.line("drawable.setLevel(0);");
                     if (value.visible != null) out.line("drawable.setVisible(" + value.visible + ", false);");
                     out.line("return drawable;");
                     break;
@@ -254,6 +267,7 @@ final class DrawableSourceGenerator {
             out.line("return drawable;");
             out.close();
         }
+        if (out.toString().contains("px(")) emitPixelRounding(out);
         out.close();
         return out.toString();
     }

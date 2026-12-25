@@ -40,7 +40,9 @@ final class LayoutSourceGenerator {
             String root = emitter.emitRoot(item.getValue(), "parent", item.getKey());
             out.line("return " + root + ";");
             out.close();
+            emitter.emitHelpers();
         }
+        if (out.toString().contains("px(")) JavaExpressions.emitPixelRounding(out);
         out.close();
         return out.toString();
     }

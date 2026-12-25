@@ -36,11 +36,10 @@ dependencies {
         compileOnly(project(":x2c-plugin-runtime"))
         compileOnly(project(":x2c-plugin-base"))
     } else {
-        // A normal AAR exposes its native Activity base and X2C runtime to the host app.
+        // A normal AAR exposes its native Activity base and X2C runtime to the host app. The runtime
+        // includes X2cRouter; the host registers this module's pages as bundled routes.
         api(project(":fixtures:business-base"))
         api(project(":x2c-runtime"))
-        // The marker is CLASS-retained and has no normal-mode runtime role.
-        compileOnly(project(":x2c-plugin-api"))
     }
 }
 
@@ -63,13 +62,6 @@ android {
 
     sourceSets {
         getByName("main") {
-            java.srcDir(
-                if (isX2cPluginBuild) {
-                    "src/plugin/java"
-                } else {
-                    "src/normal/java"
-                },
-            )
             manifest.srcFile(
                 if (isX2cPluginBuild) {
                     "src/main/AndroidManifest.xml"

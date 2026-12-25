@@ -152,6 +152,8 @@ public final class PluginComponentManager {
         }
         requirePluginId(registry.pluginId());
         PluginActivityInfo[] activities = PluginActivityManager.validateActivities(registry);
+        PluginThemeRegistry.offerBuiltInStyles(
+                R.style.X2cPluginContainer_Opaque, R.style.X2cPluginContainer_Translucent);
         for (PluginActivityInfo activity : activities) {
             PluginThemeRegistry.validateActivityTheme(
                     activity.themeKey,

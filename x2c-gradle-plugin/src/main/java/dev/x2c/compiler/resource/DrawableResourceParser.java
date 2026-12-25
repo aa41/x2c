@@ -393,8 +393,8 @@ final class DrawableResourceParser {
         drawable.gravity = androidAttribute(root, "scaleGravity");
         drawable.gravity = drawable.gravity.isEmpty() ? "left" : drawable.gravity;
         parseGravity(source.file, drawable.gravity);
-        drawable.widthFactor = optionalPercentAttribute(source.file, root, "scaleWidth", 1f);
-        drawable.heightFactor = optionalPercentAttribute(source.file, root, "scaleHeight", 1f);
+        drawable.widthFactor = optionalPercentAttribute(source.file, root, "scaleWidth", -1f);
+        drawable.heightFactor = optionalPercentAttribute(source.file, root, "scaleHeight", -1f);
         if (!androidAttribute(root, "useIntrinsicSizeAsMinimum").isEmpty()) {
             throw fail(source.file, "scale useIntrinsicSizeAsMinimum has no public API on minSdk 21 and is not classifiable");
         }
@@ -430,7 +430,7 @@ final class DrawableResourceParser {
             LevelItem item = new LevelItem();
             item.drawable = parseDrawableReferenceOrInline(source, name, index, child, model);
             item.min = optionalIntLiteralAttribute(source.file, child, "minLevel", 0);
-            item.max = optionalIntLiteralAttribute(source.file, child, "maxLevel", 10000);
+            item.max = optionalIntLiteralAttribute(source.file, child, "maxLevel", 0);
             if (item.min > item.max) throw fail(source.file, "level-list minLevel must not exceed maxLevel");
             drawable.items.add(item);
         }
@@ -447,7 +447,14 @@ final class DrawableResourceParser {
         if (!reference.isEmpty() && !inline.isEmpty()) {
             throw fail(source.file, "Drawable node cannot declare both android:drawable and inline drawable");
         }
-        if (!reference.isEmpty()) return referenceName(reference, "drawable");
+        if (!reference.isEmpty()) {
+            if (!reference.startsWith("@drawable/")) {
+                throw fail(source.file, "android:drawable on <" + element.getTagName()
+                        + "> must be a @drawable/ reference; wrap a color in an inline <shape>: "
+                        + reference);
+            }
+            return referenceName(reference, "drawable");
+        }
         if (inline.size() != 1 || !inline.get(0).getTagName().equals("shape")) {
             throw fail(source.file, "Drawable node requires android:drawable or exactly one inline <shape>");
         }

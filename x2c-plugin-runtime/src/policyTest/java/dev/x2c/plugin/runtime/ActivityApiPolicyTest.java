@@ -91,6 +91,34 @@ public final class ActivityApiPolicyTest {
                 + " Activity APIs, " + policy.size() + " policy entries)");
     }
 
+    /** The compiler rejects business methods that would override a final method of these roots. */
+    @Test public void reservedMethodsMatchTheRuntimeRoots() throws Exception {
+        Path file = Paths.get(System.getProperty("x2c.policyFile"))
+                .resolveSibling("plugin-reserved-methods.txt");
+        ClassLoader loader = ActivityApiPolicyTest.class.getClassLoader();
+        List<String> expected = new ArrayList<String>();
+        expected.add("# <component> <signature>: final methods of the X2C runtime component roots.");
+        expected.add("# Regenerate with -Px2c.updateActivityApi=true.");
+        for (String[] root : new String[][] {{"Activity", "PluginActivity"},
+                {"Service", "PluginService"}, {"Receiver", "PluginReceiver"},
+                {"Provider", "PluginContentProvider"}}) {
+            Set<String> signatures = new TreeSet<String>();
+            for (Method method : Class.forName(
+                    "dev.x2c.plugin.runtime." + root[1], false, loader).getDeclaredMethods()) {
+                int modifiers = method.getModifiers();
+                if (Modifier.isFinal(modifiers) && !method.isSynthetic()
+                        && (Modifier.isPublic(modifiers) || Modifier.isProtected(modifiers))) {
+                    signatures.add(signature(method));
+                }
+            }
+            for (String signature : signatures) expected.add(root[0] + ' ' + signature);
+        }
+        if (Boolean.getBoolean("x2c.updateActivityApi")) {
+            Files.write(file, expected, StandardCharsets.UTF_8);
+        }
+        org.junit.Assert.assertEquals(expected, Files.readAllLines(file, StandardCharsets.UTF_8));
+    }
+
     /** Signature -> snapshot line for every public/protected instance method of Activity. */
     private static Map<String, String> activityApi(Class<?> activity) {
         Map<String, String> result = new TreeMap<String, String>();

@@ -71,6 +71,14 @@ public final class DemoActivity extends BusinessBaseActivity {
                       (android.app.Application) getApplicationContext() == X2C.hostApplication()
                           && getApplication() == X2C.hostApplication(),
                       "Application identity"));
+          check(
+              "LayoutInflater / 容器身份",
+              () ->
+                  require(
+                      android.view.LayoutInflater.from(this).getContext() == this
+                          && X2C.frameworkActivity(this) != this
+                          && X2C.frameworkActivity(this).getWindow() == getWindow(),
+                      "inflater context"));
           check("插件代码归属", () -> require(X2C.isPlugin(DemoActivity.class), "plugin anchor"));
           check("宿主类型不能误判插件", () -> require(!X2C.isPlugin(X2C.class), "runtime identity"));
           check(
@@ -616,7 +624,8 @@ public final class DemoActivity extends BusinessBaseActivity {
                 res.fraction("card_width", 100, 100) == 92
                     && res.integerArray("matrix_steps").length == 3
                     && res.array(this, "resource_matrix").length == 6
-                    && !res.plural("matrix_cases", X2cQuantity.OTHER, 3).isEmpty(),
+                    && res.plural("matrix_cases", 3, 3)
+                        .equals(res.plural("matrix_cases", X2cQuantity.OTHER, 3)),
                 "collections"));
     check(
         "宿主 values 回退",

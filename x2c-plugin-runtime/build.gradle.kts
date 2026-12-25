@@ -24,6 +24,8 @@ android {
     testOptions {
         // PublicApiSafetyTest runs the host facades against no-op framework classes.
         unitTests.isReturnDefaultValues = true
+        // X2C binds once per process, so every test class needs its own.
+        unitTests.all { it.setForkEvery(1) }
     }
 
     publishing {
@@ -50,7 +52,7 @@ val jvmTestLibraries by configurations.creating
 dependencies {
     jvmTestLibraries("junit:junit:4.13.2")
     testImplementation("junit:junit:4.13.2")
-    implementation(project(":x2c-runtime"))
+    api(project(":x2c-runtime"))
     api(project(":x2c-plugin-api"))
     api(project(":x2c-plugin-loader"))
 }
@@ -137,6 +139,7 @@ val activityApiPolicyTest by tasks.registering(Test::class) {
         (findProperty("x2c.updateActivityApi") ?: "false").toString())
     inputs.file(compilerResources.file("plugin-activity-api.txt"))
     inputs.file(compilerResources.file("activity-api.txt"))
+    inputs.file(compilerResources.file("plugin-reserved-methods.txt"))
     // System properties are task inputs, so -Px2c.updateActivityApi=true always reruns it.
 }
 

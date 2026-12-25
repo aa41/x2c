@@ -227,19 +227,17 @@ public final class ResourceCompilerSelfTest {
             <string name="plain">50 percent</string>
         </resources>
         """);
-    for (boolean pluginMode : new boolean[] {true, false}) {
-      deleteTree(temporaryDirectory.resolve("generated"));
-      compile(res, null, null, pluginMode);
-      String values =
-          Files.readString(temporaryDirectory.resolve("generated/sample/generated/X2cValues.java"));
-      for (String name :
-          List.of("precision", "grouping", "width", "left", "positional", "multiline", "date",
-              "percent")) {
-        assertContains(values, "public static String format_" + name + "(Object... args)");
-      }
-      assertNotContains(values, "format_plain");
-      assertGeneratedSourcesCompile();
+    // Normal mode formats through Android Resources.
+    compile(res, null);
+    String values =
+        Files.readString(temporaryDirectory.resolve("generated/sample/generated/X2cValues.java"));
+    for (String name :
+        List.of("precision", "grouping", "width", "left", "positional", "multiline", "date",
+            "percent")) {
+      assertContains(values, "public static String format_" + name + "(Object... args)");
     }
+    assertNotContains(values, "format_plain");
+    assertGeneratedSourcesCompile();
   }
 
   @Test
@@ -328,16 +326,16 @@ public final class ResourceCompilerSelfTest {
     // `padding` beats the absolute individual sides.
     assertContains(
         layouts,
-        "view1.setPadding(Math.round(8.0f), Math.round(8.0f), Math.round(8.0f), Math.round(8.0f));");
+        "view1.setPadding(px(8.0f), px(8.0f), px(8.0f), px(8.0f));");
     // Undeclared sides keep the widget/background padding instead of being reset to 0.
     assertContains(
         layouts,
-        "view2.setPadding(view2.getPaddingLeft(), Math.round(4.0f), view2.getPaddingRight(),"
+        "view2.setPadding(view2.getPaddingLeft(), px(4.0f), view2.getPaddingRight(),"
             + " view2.getPaddingBottom());");
     // paddingStart still overrides the horizontal start side.
     assertContains(
         layouts,
-        "view3.setPaddingRelative(Math.round(2.0f), view3.getPaddingTop(), view3.getPaddingEnd(),"
+        "view3.setPaddingRelative(px(2.0f), view3.getPaddingTop(), view3.getPaddingEnd(),"
             + " view3.getPaddingBottom());");
     assertBefore(layouts, "view3.setPadding(", "view3.setPaddingRelative(");
     assertGeneratedSourcesCompile();
@@ -383,14 +381,14 @@ public final class ResourceCompilerSelfTest {
     // A non-negative layout_margin wins over every individual margin, including start/end.
     assertContains(
         layouts,
-        "view1Params.setMargins(Math.round(8.0f), Math.round(8.0f), Math.round(8.0f),"
-            + " Math.round(8.0f));");
+        "view1Params.setMargins(px(8.0f), px(8.0f), px(8.0f),"
+            + " px(8.0f));");
     assertNotContains(layouts, "view1Params.setMarginStart(");
     // A negative layout_margin is ignored, like MarginLayoutParams(Context, AttributeSet).
     assertContains(
         layouts,
-        "view2Params.setMargins(Math.round(0.0f), Math.round(3.0f), Math.round(0.0f),"
-            + " Math.round(0.0f));");
+        "view2Params.setMargins(px(0.0f), px(3.0f), px(0.0f),"
+            + " px(0.0f));");
     // References are resolved at runtime and keep the same precedence.
     assertContains(layouts, "int view3ParamsMargin = ");
     assertContains(layouts, "if (view3ParamsMargin >= 0) {");
@@ -437,13 +435,14 @@ public final class ResourceCompilerSelfTest {
       System.out.println("  (skipped generated-source compilation: Android SDK not found)");
       return;
     }
-    Path runtimeSources = runtimeSourceRoot();
     List<Path> sources = new java.util.ArrayList<>();
     try (var paths = Files.walk(generatedRoot)) {
       paths.filter(path -> path.toString().endsWith(".java")).sorted().forEach(sources::add);
     }
-    try (var paths = Files.walk(runtimeSources)) {
-      paths.filter(path -> path.toString().endsWith(".java")).sorted().forEach(sources::add);
+    for (String module : List.of("x2c-runtime", "x2c-plugin-api")) {
+      try (var paths = Files.walk(moduleSourceRoot(module))) {
+        paths.filter(path -> path.toString().endsWith(".java")).sorted().forEach(sources::add);
+      }
     }
     Path classes = temporaryDirectory.resolve("generated-classes");
     Files.createDirectories(classes);
@@ -463,13 +462,13 @@ public final class ResourceCompilerSelfTest {
     }
   }
 
-  private static Path runtimeSourceRoot() {
+  private static Path moduleSourceRoot(String module) {
     for (Path candidate :
         List.of(
-            Path.of("../x2c-runtime/src/main/java"), Path.of("x2c-runtime/src/main/java"))) {
+            Path.of("..", module, "src/main/java"), Path.of(module, "src/main/java"))) {
       if (Files.isDirectory(candidate)) return candidate.toAbsolutePath().normalize();
     }
-    throw new AssertionError("Cannot locate x2c-runtime sources from " + Path.of("").toAbsolutePath());
+    throw new AssertionError("Cannot locate " + module + " sources from " + Path.of("").toAbsolutePath());
   }
 
   private static Path androidJar() throws IOException {
@@ -846,7 +845,10 @@ public final class ResourceCompilerSelfTest {
     assertFalse(
         layout.contains("R2.id.anchor"),
         "Normal generated layouts must resolve IDs through the module provider");
-    assertContains(provider, "case \"title\": return X2cValues.Strings.title;");
+    assertContains(provider, "return host.getString(name, arguments);");
+    assertFalse(
+        Files.exists(generated.resolve("X2cValues.java")),
+        "Normal values belong to the host resource table, not to generated constants");
     assertContains(
         Files.readString(temporaryDirectory.resolve("report/report.json")),
         "\"mode\": \"HOST_RESOURCE_IDS\"");
@@ -984,7 +986,7 @@ public final class ResourceCompilerSelfTest {
     assertContains(values, "public static final class Plurals");
     assertContains(values, "public static float width(float base, float parentBase)");
     assertContains(drawables, "drawable.setCornerRadii");
-    assertContains(drawables, "drawable.setStroke(Math.round(");
+    assertContains(drawables, "drawable.setStroke(px(");
     assertContains(drawables, "drawable.setEnterFadeDuration(90)");
     assertContains(drawables, "LayerDrawable drawable");
     assertContains(colorStates, "ColorStateList interactive()");
@@ -1152,7 +1154,7 @@ public final class ResourceCompilerSelfTest {
     assertContains(layout, "view2.setId(R2.id.fallback_title)");
     assertContains(layout, "view2.setText(\"included\")");
     assertContains(layout, "view2Params.gravity = Gravity.BOTTOM");
-    assertContains(layout, "view2Params.setMargins(Math.round(TypedValue.applyDimension(");
+    assertContains(layout, "view2Params.setMargins(px(TypedValue.applyDimension(");
     assertNotContains(layout, "must_be_ignored");
     assertNotContains(layout, "also_ignored");
     assertGeneratedSourcesCompile();
@@ -1215,7 +1217,7 @@ public final class ResourceCompilerSelfTest {
     assertContains(layout, "else if (parent instanceof FrameLayout)");
     assertContains(layout, "FrameLayout.LayoutParams view0Params");
     assertContains(layout, "view0Params.gravity = Gravity.CENTER");
-    assertContains(layout, "view0Params.setMargins(Math.round(TypedValue.applyDimension(");
+    assertContains(layout, "view0Params.setMargins(px(TypedValue.applyDimension(");
     assertContains(layout, "view0.setLayoutParams(view0Params)");
     assertGeneratedSourcesCompile();
   }
@@ -1303,7 +1305,7 @@ public final class ResourceCompilerSelfTest {
     assertContains(layout, "view1.setText(X2cModule.provider().getString(\"label\"))");
     assertContains(layout, "view1.setCompoundDrawablesRelativeWithIntrinsicBounds(");
     assertContains(layout, "X2cModule.provider().getDrawable(context, \"icon\")");
-    assertContains(layout, "view1.setCompoundDrawablePadding(Math.round(");
+    assertContains(layout, "view1.setCompoundDrawablePadding(px(");
   }
 
   @Test
@@ -1526,7 +1528,7 @@ public final class ResourceCompilerSelfTest {
     assertContains(layout, "sample.FlowLayout view0 = new sample.FlowLayout(context)");
     assertContains(
         layout, "sample.FlowLayout.LayoutParams view1Params = new sample.FlowLayout.LayoutParams(");
-    assertContains(layout, "view1Params.setMargins(Math.round(TypedValue.applyDimension(");
+    assertContains(layout, "view1Params.setMargins(px(TypedValue.applyDimension(");
     assertContains(layout, "view1Params.setPinned(true)");
     assertContains(layout, "view1Params.span = X2cModule.provider().getInteger(\"span\")");
     assertContains(
@@ -2022,10 +2024,7 @@ public final class ResourceCompilerSelfTest {
 
     String layout =
         Files.readString(temporaryDirectory.resolve("generated/sample/generated/X2cLayouts.java"));
-    assertContains(
-        layout,
-        "context.getResources().getDrawable(X2cModule.identifier(\"drawable\", \"icon\"),"
-            + " context.getTheme())");
+    assertContains(layout, "X2cModule.values(context).getDrawable(context, \"icon\")");
     assertNotContains(layout, "X2cDrawables.icon(context)");
     assertGeneratedSourcesCompile();
   }
@@ -2256,14 +2255,10 @@ public final class ResourceCompilerSelfTest {
     String provider = Files.readString(generated.resolve("X2cResourceProviderImpl.java"));
     String module = Files.readString(generated.resolve("X2cModule.java"));
     assertContains(
-        layout,
-        "context.getResources().getDrawable(X2cModule.identifier(\"drawable\", \"local_product\"),"
-            + " context.getTheme())");
+        layout, ".setImageDrawable(X2cModule.values(context).getDrawable(context, \"local_product\"))");
     assertContains(
-        layout,
-        ".setHeroAsset(context.getResources().getDrawable(X2cModule.identifier(\"drawable\","
-            + " \"local_product\"), context.getTheme()))");
-    assertContains(provider, "getDrawable(getIdentifier(\"drawable\", name), context.getTheme())");
+        layout, ".setHeroAsset(X2cModule.values(context).getDrawable(context, \"local_product\"))");
+    assertContains(provider, "return host.getDrawable(context, name);");
     assertContains(module, "new X2cResourceProviderImpl(context)");
     assertFalse(
         Files.exists(generated.resolve("X2cImages.java")),
@@ -2274,6 +2269,298 @@ public final class ResourceCompilerSelfTest {
     assertContains(
         Files.readString(temporaryDirectory.resolve("report/report.json")),
         "\"bitmap=host-resource-table\"");
+  }
+
+  /** Values and drawables of a normal AAR behave like Android's, whatever X2C itself can compile. */
+  @Test
+  public void normalModeLeavesValuesAndDrawablesToAndroid() throws Exception {
+    Path main = temporaryDirectory.resolve("main/res");
+    Path debug = temporaryDirectory.resolve("debug/res");
+    write(main.resolve("values/strings.xml"),
+        "<resources><string name=\"appTitle\">A <b>bold</b> title</string>"
+            + "<color name=\"link\">@android:color/white</color>"
+            + "<item type=\"dimen\" name=\"gap\">8dp</item></resources>");
+    write(main.resolve("values-night/colors.xml"),
+        "<resources><color name=\"link\">#fff</color></resources>");
+    write(debug.resolve("values/strings.xml"),
+        "<resources><string name=\"appTitle\">Debug</string></resources>");
+    write(main.resolve("drawable/ic_arrow.xml"),
+        "<vector xmlns:android=\"http://schemas.android.com/apk/res/android\" "
+            + "android:width=\"24dp\" android:height=\"24dp\"/>");
+    write(main.resolve("xml/paths.xml"), "<paths/>");
+    writePng(main.resolve("drawable-xxhdpi/panel.9.png"));
+    String layout =
+        "<TextView xmlns:android=\"http://schemas.android.com/apk/res/android\" "
+            + "android:layout_width=\"wrap_content\" android:layout_height=\"wrap_content\" "
+            + "android:text=\"@string/appTitle\" android:textColor=\"@color/link\" "
+            + "android:background=\"@drawable/panel\" android:drawableStart=\"@drawable/ic_arrow\" "
+            + "android:padding=\"@dimen/gap\" android:maxLines=\"%s\"/>";
+    write(main.resolve("layout/row.xml"), String.format(layout, 1));
+    write(debug.resolve("layout/row.xml"), String.format(layout, 2));
+
+    new ResourceCompiler().compile(List.of(main.toFile(), debug.toFile()), "sample.generated",
+        "sample", null, null, 21, false, temporaryDirectory.resolve("generated").toFile(),
+        temporaryDirectory.resolve("report").toFile());
+
+    String generated =
+        Files.readString(temporaryDirectory.resolve("generated/sample/generated/X2cLayouts.java"));
+    assertContains(generated, ".setText(X2cModule.values(context).getText(\"appTitle\"));");
+    assertContains(generated, "X2cModule.values(context).getColorStateList(\"link\")");
+    assertContains(generated, "X2cModule.values(context).getDrawable(context, \"panel\")");
+    assertContains(generated, "px(X2cModule.values(context).getDimension(context, \"gap\"))");
+    assertContains(generated, ".setMaxLines(2);");
+    assertNotContains(generated, ".setMaxLines(1);");
+    assertGeneratedSourcesCompile();
+
+    write(main.resolve("layout-land/row.xml"), String.format(layout, 1));
+    assertContains(
+        expectFailure(() -> compile(main, null, null, false)).getMessage(), "x2cEnable=false");
+  }
+
+  @Test
+  public void resolvesValueAliasesInsteadOfShowingTheReference() throws Exception {
+    Path res = temporaryDirectory.resolve("res");
+    write(res.resolve("values/values.xml"),
+        "<resources><string name=\"b\">@string/a</string><string name=\"a\">@string/c</string>"
+            + "<string name=\"c\" formatted=\"false\">Hi</string>"
+            + "<string name=\"handle\">\\@user</string><string name=\"plain\">@user</string>"
+            + "<color name=\"y\">@color/x</color><color name=\"x\">#123456</color>"
+            + "<dimen name=\"d2\">@dimen/d1</dimen><dimen name=\"d1\">3dp</dimen>"
+            + "<integer name=\"i2\">@integer/i1</integer><integer name=\"i1\">010</integer>"
+            + "<bool name=\"f2\">@bool/f1</bool><bool name=\"f1\">true</bool>"
+            + "<integer-array name=\"n\"><item>010</item><item>08</item></integer-array>"
+            + "<string name=\"java\">%d</string><string name=\"null\">x</string></resources>");
+    compile(res, null);
+    String values =
+        Files.readString(temporaryDirectory.resolve("generated/sample/generated/X2cValues.java"));
+    assertContains(values, "String b = \"Hi\";");
+    assertContains(values, "String handle = \"@user\";");
+    assertContains(values, "String plain = \"@user\";");
+    assertContains(values, "int y = 0xFF123456;");
+    assertContains(values, "int i2 = 10;");
+    assertContains(values, "boolean f2 = true;");
+    assertContains(values, "new int[] {10, 8}");
+    assertGeneratedSourcesCompile();
+
+    for (String[] invalid : new String[][] {
+        {"<string name=\"a\">@string/b</string><string name=\"b\">@string/a</string>", "Cyclic"},
+        {"<string name=\"a\">@string/none</string>", "unknown @string/none"},
+        {"<string name=\"a\">@android:string/ok</string>", "may only refer to another @string/"},
+        {"<color name=\"a\">?attr/colorPrimary</color>", "may only refer to another @color/"},
+        {"<string name=\"a\">@string/b</string><string name=\"a\">x</string>"
+            + "<string name=\"b\">y</string>", "Duplicate string"}}) {
+      write(res.resolve("values/values.xml"), "<resources>" + invalid[0] + "</resources>");
+      assertContains(expectFailure(() -> compile(res, null)).getMessage(), invalid[1]);
+    }
+  }
+
+  @Test
+  public void drawablesStartInTheStateXmlInflationProduces() throws Exception {
+    Path res = temporaryDirectory.resolve("res");
+    String ns = " xmlns:android=\"http://schemas.android.com/apk/res/android\" ";
+    String shape = "<shape><solid android:color=\"#f00\"/></shape>";
+    write(res.resolve("drawable/arrow.xml"),
+        "<rotate" + ns + "android:fromDegrees=\"45\" android:toDegrees=\"45\">" + shape + "</rotate>");
+    write(res.resolve("drawable/ring.xml"),
+        "<shape" + ns + "android:shape=\"ring\" android:useLevel=\"false\">"
+            + "<stroke android:width=\"0.1dp\" android:color=\"#f00\"/></shape>");
+    write(res.resolve("drawable/bar.xml"),
+        "<scale" + ns + "android:scaleWidth=\"100%\">" + shape + "</scale>");
+    write(res.resolve("drawable/levels.xml"),
+        "<level-list" + ns + "><item>" + shape + "</item></level-list>");
+    compile(res, null);
+    String drawables =
+        Files.readString(temporaryDirectory.resolve("generated/sample/generated/X2cDrawables.java"));
+    assertBefore(drawables, "drawable.setPivotYRelative", "drawable.setLevel(1);");
+    assertContains(drawables, "protected boolean onLevelChange(int level)");
+    assertNotContains(drawables, "setUseLevel(false)");
+    assertContains(drawables, "drawable.setStroke(px(");
+    assertContains(drawables, "Gravity.LEFT, 1.0f, -1.0f)");
+    assertContains(drawables, "drawable.addLevel(0, 0,");
+    assertGeneratedSourcesCompile();
+
+    write(res.resolve("drawable/levels.xml"),
+        "<level-list" + ns + "><item android:drawable=\"@color/x\"/></level-list>");
+    assertContains(expectFailure(() -> compile(res, null)).getMessage(), "levels.xml");
+    write(res.resolve("drawable/levels.xml"), "<shape" + ns
+        + "><corners android:radius=\"?android:dialogCornerRadius\"/></shape>");
+    assertContains(expectFailure(() -> compile(res, null)).getMessage(), "?android:dialogCornerRadius");
+  }
+
+  @Test
+  public void widgetDefaultsAndSetterOrderFollowTheXmlConstructors() throws Exception {
+    Path res = temporaryDirectory.resolve("res");
+    String size = "android:layout_width=\"wrap_content\" android:layout_height=\"wrap_content\" ";
+    write(res.resolve("values/v.xml"), "<resources><bool name=\"one\">true</bool></resources>");
+    write(res.resolve("layout/form.xml"),
+        "<RadioGroup xmlns:android=\"http://schemas.android.com/apk/res/android\" "
+            + "xmlns:tools=\"http://schemas.android.com/tools\" tools:context=\".Form\" " + size + ">"
+            + "<Button " + size + "android:minHeight=\"0dp\" android:minWidth=\"0dp\"/>"
+            + "<TextView " + size + "android:maxLines=\"2\" android:singleLine=\"false\"/>"
+            + "<TextView " + size + "android:maxLines=\"3\" android:singleLine=\"true\" "
+            + "tools:text=\"sample\"/>"
+            + "<TextView " + size + "android:lines=\"4\" android:singleLine=\"@bool/one\"/>"
+            + "<RatingBar " + size + "android:rating=\"3\" android:numStars=\"10\"/>"
+            + "<ImageView " + size + "android:enabled=\"false\"/>"
+            + "<RelativeLayout " + size + "><View " + size + "android:layout_below=\"@+id/tvHead\"/>"
+            + "<TextView android:id=\"@id/tvHead\" " + size + "/></RelativeLayout>"
+            + "<TableLayout " + size + "><TableRow><TextView android:text=\"x\"/></TableRow>"
+            + "</TableLayout></RadioGroup>");
+    compile(res, null);
+    String layout =
+        Files.readString(temporaryDirectory.resolve("generated/sample/generated/X2cLayouts.java"));
+    assertNotContains(layout, "setOrientation(");
+    assertContains(layout, "view1.setMinHeight(");
+    assertContains(layout, "view1.setMinWidth(");
+    assertBefore(layout, "view2.setSingleLine(false);", "view2.setMaxLines(2);");
+    assertBefore(layout, "view3.setMaxLines(3);", "view3.setSingleLine(true);");
+    assertContains(layout, "view3.setEllipsize(TextUtils.TruncateAt.END);");
+    assertBefore(layout, "view4.setSingleLine(false);", "view4.setLines(4);");
+    assertBefore(layout, "view4.setLines(4);", "view4.setSingleLine(true);");
+    assertBefore(layout, "view5.setNumStars(10);", "view5.setStepSize(0.5f);");
+    assertBefore(layout, "view5.setStepSize(0.5f);", "view5.setRating(");
+    assertNotContains(layout, "setEnabled(");
+    assertContains(layout, "R2.id.tvHead");
+    assertNotContains(layout, "sample\"");
+    assertGeneratedSourcesCompile();
+  }
+
+  @Test
+  public void rejectsColorSelectorAsBackgroundWithoutBlamingTheHost() throws Exception {
+    Path res = temporaryDirectory.resolve("res");
+    String ns = " xmlns:android=\"http://schemas.android.com/apk/res/android\" ";
+    write(res.resolve("color/tint.xml"),
+        "<selector" + ns + "><item android:color=\"#f00\"/></selector>");
+    write(res.resolve("layout/a.xml"), "<View" + ns + "android:layout_width=\"1dp\" "
+        + "android:layout_height=\"1dp\" android:background=\"@color/tint\"/>");
+    for (boolean pluginMode : new boolean[] {true, false}) {
+      assertContains(expectFailure(() -> compile(res, null, null, pluginMode)).getMessage(),
+          "color selector cannot be a background");
+    }
+  }
+
+  @Test
+  public void largeResourceSetsStayBelowTheMethodSizeLimit() throws Exception {
+    Path res = temporaryDirectory.resolve("res");
+    StringBuilder values = new StringBuilder("<resources>");
+    for (int index = 0; index < 3000; index++) {
+      values.append("<string name=\"text_").append(index).append("\">v").append(index)
+          .append("</string><item type=\"id\" name=\"view_").append(index).append("\"/>");
+    }
+    write(res.resolve("values/values.xml"), values.append("</resources>").toString());
+    for (boolean pluginMode : new boolean[] {true, false}) {
+      deleteTree(temporaryDirectory.resolve("generated"));
+      compile(res, null, null, pluginMode);
+      assertGeneratedSourcesCompile();
+    }
+  }
+
+  @Test
+  public void hugeLayoutsAreDividedIntoMethods() throws Exception {
+    String view = """
+        <TextView android:id="@+id/item_%d" android:layout_width="match_parent"
+            android:layout_height="48dp" android:layout_marginTop="8dp" android:paddingStart="16dp"
+            android:paddingEnd="16dp" android:gravity="center_vertical" android:maxLines="2"
+            android:ellipsize="end" android:text="Item %d" android:textColor="#FF123456"
+            android:textSize="14sp" android:background="#FFFFFFFF" android:elevation="2dp" />
+        """;
+    StringBuilder wide = new StringBuilder();
+    for (int index = 0; index < 2000; index++) wide.append(String.format(view, index, index));
+    // Every level has siblings before and after the nested container.
+    StringBuilder deep = new StringBuilder();
+    for (int index = 0; index < 150; index++) {
+      deep.append(String.format(view, index, index)).append("<FrameLayout ").append(SIZE).append(">")
+          .append(String.format(view, index, index)).append("<LinearLayout ").append(SIZE).append(">");
+    }
+    for (int index = 0; index < 150; index++) {
+      deep.append("</LinearLayout></FrameLayout>").append(String.format(view, index, index));
+    }
+    StringBuilder radio = new StringBuilder();
+    for (int index = 0; index < 400; index++) {
+      radio.append(String.format(view, index, index).replace("TextView", "RadioButton"));
+    }
+    Path res = temporaryDirectory.resolve("res");
+    write(res.resolve("layout/wide.xml"), hugeRoot("LinearLayout", "", wide));
+    write(res.resolve("layout/deep.xml"), hugeRoot("LinearLayout", "", deep));
+    write(res.resolve("layout/radio.xml"),
+        hugeRoot("RadioGroup", "android:checkedButton=\"@id/item_399\"", radio));
+    write(res.resolve("layout/small.xml"), hugeRoot("LinearLayout", "", String.format(view, 1, 1)));
+    for (boolean pluginMode : new boolean[] {true, false}) {
+      deleteTree(temporaryDirectory.resolve("generated"));
+      compile(res, null, null, pluginMode);
+      assertGeneratedSourcesCompile();
+      String layouts = Files.readString(
+          temporaryDirectory.resolve("generated/sample/generated/X2cLayouts.java"));
+      assertTrue(assertSameTreeWhenInlined(layouts, "wide") == 2001, "All Views are created");
+      assertTrue(assertSameTreeWhenInlined(layouts, "deep") == 1 + 150 * 5, "All Views are created");
+      assertTrue(assertSameTreeWhenInlined(layouts, "radio") == 401, "All Views are created");
+      assertTrue(assertSameTreeWhenInlined(layouts, "small") == 2, "All Views are created");
+      assertTrue(!layouts.contains("small$part"), "Small layouts stay one method");
+      for (String name : List.of("wide", "deep", "radio")) {
+        assertContains(layouts, "private static void " + name + "$part");
+      }
+      List<String> radioBody = inlined(layouts, "radio");
+      assertContains(radioBody.get(radioBody.size() - 2), "view0.check(");
+    }
+  }
+
+  private static final String SIZE =
+      "android:layout_width=\"match_parent\" android:layout_height=\"wrap_content\"";
+
+  private static String hugeRoot(String tag, String attributes, CharSequence children) {
+    return "<" + tag + " xmlns:android=\"http://schemas.android.com/apk/res/android\" " + SIZE + " "
+        + attributes + ">" + children + "</" + tag + ">";
+  }
+
+  /** Checks creation order, nesting and variable visibility; returns the number of Views. */
+  private static int assertSameTreeWhenInlined(String layouts, String name) {
+    var create = java.util.regex.Pattern.compile("(\\w+) (view\\d+) = new \\1\\(context\\);");
+    var add = java.util.regex.Pattern.compile("(view\\d+)\\.addView\\((view\\d+), .*");
+    var open = new java.util.ArrayDeque<String>();
+    int created = 0;
+    for (String line : inlined(layouts, name)) {
+      var matcher = create.matcher(line);
+      if (matcher.matches()) {
+        assertEquals("view" + created++, matcher.group(2));
+        open.push(matcher.group(2));
+        continue;
+      }
+      matcher = add.matcher(line);
+      if (matcher.matches()) {
+        assertEquals(open.pop(), matcher.group(2));
+        assertEquals(open.peek(), matcher.group(1));
+      }
+    }
+    assertEquals("[view0]", open.toString());
+    return created;
+  }
+
+  /** Trimmed statements of a layout method with its helper calls replaced by the helper bodies. */
+  private static List<String> inlined(String layouts, String method) {
+    String signature = " " + method + "(Context context, ";
+    int start = layouts.indexOf(signature);
+    assertTrue(start >= 0 && layouts.indexOf(signature, start + 1) < 0, "One method " + method);
+    int body = layouts.indexOf('\n', start) + 1;
+    List<String> result = new java.util.ArrayList<>();
+    for (String line : layouts.substring(body, layouts.indexOf("\n    }\n", body)).split("\n")) {
+      String statement = line.trim();
+      if (statement.matches("\\w+\\$part\\d+\\(context, view\\d+\\);")) {
+        result.addAll(inlined(layouts, statement.substring(0, statement.indexOf('('))));
+      } else {
+        result.add(statement);
+      }
+    }
+    return result;
+  }
+
+  @Test
+  public void keepsReportsOfOtherTasks() throws Exception {
+    Path res = temporaryDirectory.resolve("res");
+    write(res.resolve("values/values.xml"), "<resources><string name=\"a\">b</string></resources>");
+    write(temporaryDirectory.resolve("report/activities.json"), "{}");
+    compile(res, null);
+    assertTrue(Files.exists(temporaryDirectory.resolve("report/activities.json")),
+        "The report directory is shared with the packaging tasks");
   }
 
   @Test

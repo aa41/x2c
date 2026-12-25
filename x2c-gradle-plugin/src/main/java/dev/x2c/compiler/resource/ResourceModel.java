@@ -17,8 +17,11 @@ final class ResourceFile {
     final String kind;
     final File file;
     final String extension;
+    /** Found below a qualified directory such as {@code values-night}; normal mode only. */
+    final boolean qualified;
 
-    ResourceFile(String kind, File file, String extension) {
+    ResourceFile(String kind, File file, String extension, boolean qualified) {
+        this.qualified = qualified;
         this.kind = kind;
         this.file = file;
         this.extension = extension;
@@ -32,6 +35,17 @@ final class Dimension {
     Dimension(String value, String unit) {
         this.value = value;
         this.unit = unit;
+    }
+}
+
+/** Target name of {@code <string name="a">@string/b</string>} and other value types. */
+final class ValueAlias {
+    final File file;
+    final String target;
+
+    ValueAlias(File file, String target) {
+        this.file = file;
+        this.target = target;
     }
 }
 
@@ -302,6 +316,8 @@ final class Model {
     final Map<String, List<TypedValueItem>> typedArrays = new TreeMap<>();
     final Map<String, Map<String, String>> plurals = new TreeMap<>();
     final Set<String> declaredIds = new TreeSet<>();
+    /** {@code type/name} to the resource it refers to; resolved before anything reads the values. */
+    final Map<String, ValueAlias> valueAliases = new TreeMap<>();
     final Map<String, Integer> ids = new TreeMap<>();
     final Map<String, Integer> layoutIds = new TreeMap<>();
     final Map<String, Map<String, Integer>> r2Ids = new TreeMap<>();

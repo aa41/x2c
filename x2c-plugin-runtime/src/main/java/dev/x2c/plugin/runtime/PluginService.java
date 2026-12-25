@@ -112,6 +112,11 @@ public abstract class PluginService extends Service {
         requireContainer().startForeground(id, notification);
     }
 
+    @TargetApi(29)
+    public final int getPluginForegroundServiceType() {
+        return Build.VERSION.SDK_INT >= 29 ? requireContainer().getForegroundServiceType() : 0;
+    }
+
     public final void stopPluginForeground(boolean removeNotification) {
         requireContainer().stopForeground(removeNotification);
     }
@@ -161,9 +166,13 @@ public abstract class PluginService extends Service {
     final void performTrimMemory(int level) { onTrimMemory(level); }
 
     @Override public void onCreate() {}
+    @SuppressWarnings("deprecation")
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        // Like the framework root, for Services that only override the old callback.
+        onStart(intent, startId);
         return START_NOT_STICKY;
     }
+    @Override public void onStart(Intent intent, int startId) {}
     @Override public boolean onUnbind(Intent intent) { return false; }
     @Override public void onRebind(Intent intent) {}
     @Override public void onTaskRemoved(Intent rootIntent) {}

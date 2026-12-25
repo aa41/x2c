@@ -147,6 +147,9 @@ public final class ActivityJarTransformer {
         validateComponentCoverage(models, ancestors);
         ActivityApiPolicy activityPolicy = ActivityApiPolicy.load(platformArtifacts);
         validateActivityOverrides(models, hierarchies.get(ComponentKind.ACTIVITY), activityPolicy);
+        for (ComponentKind kind : ComponentKind.values()) {
+            validateReservedMethods(models, hierarchies.get(kind), kind);
+        }
         ActivityBytecodeRewriter.ClassShapes shapes = classShapes(models);
         Collections.sort(activities);
         Collections.sort(services);
@@ -237,6 +240,9 @@ public final class ActivityJarTransformer {
                 if ("<init>".equals(name) && "()V".equals(descriptor)
                         && (access & Opcodes.ACC_PUBLIC) != 0) {
                     model.publicNoArgConstructor = true;
+                }
+                if ((access & Opcodes.ACC_PRIVATE) == 0) {
+                    model.accessibleMethods.add(name + descriptor);
                 }
                 if ((access & Opcodes.ACC_STATIC) == 0 && !"<init>".equals(name)) {
                     model.instanceMethods.add(name + descriptor);
@@ -358,6 +364,26 @@ public final class ActivityJarTransformer {
                 if (method != null && !method.isFinal && !policy.isOverriddenByRuntime(signature)) {
                     throw new IllegalStateException(
                             policy.unsupportedOverrideMessage(signature, className));
+                }
+            }
+        }
+    }
+
+    /**
+     * The runtime roots add final methods of their own. A business method with the same signature
+     * compiles against the framework class, but the transformed class could not even be loaded.
+     */
+    private static void validateReservedMethods(
+            Map<String, ClassModel> models, Set<String> hierarchy, ComponentKind kind) {
+        Set<String> reserved = ActivityApiPolicy.reservedMethods(kind.label);
+        for (String className : new java.util.TreeSet<String>(hierarchy)) {
+            ClassModel model = models.get(className + ".class");
+            if (model == null) continue;
+            for (String signature : new java.util.TreeSet<String>(model.accessibleMethods)) {
+                if (reserved.contains(signature)) {
+                    throw new IllegalStateException("Plugin " + kind.label + ' '
+                            + className.replace('/', '.') + " declares " + signature
+                            + ", which is a final method of the X2C runtime base class; rename it");
                 }
             }
         }
@@ -520,5 +546,6 @@ public final class ActivityJarTransformer {
         boolean publicNoArgConstructor;
         final Set<String> instanceMethods = new HashSet<String>();
         final Set<String> overridableMethods = new HashSet<String>();
+        final Set<String> accessibleMethods = new HashSet<String>();
     }
 }

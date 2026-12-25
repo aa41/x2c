@@ -14,6 +14,8 @@ import android.view.View;
 import android.widget.TextView;
 import dev.x2c.plugin.loader.PluginException;
 import dev.x2c.plugin.loader.PluginRepository;
+import dev.x2c.plugin.loader.PluginSignatureVerifier;
+import dev.x2c.plugin.loader.PluginSpec;
 import dev.x2c.plugin.loader.SignedPluginInstaller;
 import dev.x2c.runtime.PluginHostConfig;
 import dev.x2c.runtime.X2C;
@@ -47,7 +49,7 @@ public final class PublicApiSafetyTest {
      */
     private static final Set<String> GENERATED_ONLY = new HashSet<String>(Arrays.asList(
             "X2C.registerResourceProvider", "X2C.registerLayout", "X2C.createPluginResourceProvider",
-            "X2C.createPluginClassLoader", "X2cImages.register"));
+            "X2C.createPluginClassLoader", "X2C.hostResourceProvider", "X2cImages.register"));
     /** Returns a File-backed store; there is nothing safe to return without a Context. */
     private static final Set<String> LOW_LEVEL = new HashSet<String>(Arrays.asList(
             "SignedPluginInstaller.store"));
@@ -150,7 +152,8 @@ public final class PublicApiSafetyTest {
                 X2cSafety.class, X2cEvent.class, X2cRouter.class, X2cPluginManager.class,
                 PluginActivityManager.class, PluginServiceManager.class,
                 PluginReceiverManager.class, PluginProviderManager.class,
-                PluginComponentManager.class, SignedPluginInstaller.class}) {
+                PluginComponentManager.class, SignedPluginInstaller.class,
+                PluginSpec.class, PluginSignatureVerifier.class}) {
             sweep(facade, null, failures);
         }
         sweep(X2cResources.class, X2C.resources((String) null), failures);

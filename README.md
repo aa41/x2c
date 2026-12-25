@@ -2,7 +2,7 @@
 
 当前测试入口为一个 [三合一 Demo APK](docs/DEMO_SUITE.md)：全能力实验室、哔哩哔哩风格首页插件、普通 X2C API 工作台。构建任务：`:fixtures:consumer:assembleDebug`。
 
-Application 共享、宿主初始化、Activity 主题和 ClassLoader 身份约定见 [宿主 Application 契约](docs/HOST_APPLICATION_CONTRACT.md)。当前组件 runtime ABI 为 8，旧载荷需重新构建。
+Application 共享、宿主初始化、Activity 主题和 ClassLoader 身份约定见 [宿主 Application 契约](docs/HOST_APPLICATION_CONTRACT.md)。当前组件 runtime ABI 为 9，旧载荷需重新构建。
 
 将受控 Android library 的一部分 XML/resources 编译为 Java class，并输出可独立消费的 JAR。
 
@@ -79,7 +79,7 @@ python3 scripts/install-x2c-skill.py --tool codex --tool claude \
 |---|---|---|
 | `codegen.jar` | JVM `.class` | 作为 Android/JVM 构建依赖；Android 构建时由 D8 转为 DEX |
 | `activity-plugin.jar` | 父类/callsite 已转换的 JVM `.class` | Android 插件组件的 D8 输入与静态审计产物 |
-| `codegen-dex.jar` | 单个 `classes.dex` | Android 运行时通过 `DexClassLoader` 加载 |
+| `codegen-dex.jar` | `classes.dex`（必要时分包）与可选 so | Android 运行时通过 `DexClassLoader` 加载 |
 
 普通 class JAR 不能被 Android Runtime 直接执行。Android 的 `DexClassLoader` 需要 DEX，因此插件单独提供 D8 任务。两种产物都不包含 `res/`、`assets/`、Android Manifest 或 resource table。
 
@@ -339,7 +339,7 @@ x2cBuildRelease     -> pluginMode=true: x2cReleaseDexJar
 ```
 
 脚本也接受 `X2C_MODULE`、`X2C_BUILD_MODE`、`X2C_VARIANT` 环境变量；显式 CLI 参数优先。
-plugin 输出是 Android 可直接交给 `DexClassLoader` 的 `codegen-dex.jar`（内部只有 `classes.dex`），normal
+plugin 输出是 Android 可直接交给 `DexClassLoader` 的 `codegen-dex.jar`（内部只有 DEX 和可选 so），normal
 输出是保留 Manifest/resource table/本地资源的 AAR。
 
 `x2cGenerateRelease` 的规范源码目录是 `build/generated/java/x2cGenerateRelease/`；debug 对应

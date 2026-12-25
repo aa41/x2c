@@ -30,6 +30,7 @@ include(
     ":x2c-plugin-loader",
     ":x2c-plugin-runtime",
     ":fixtures:business-base",
+    ":fixtures:plain-jar",
     ":fixtures:producer",
     ":fixtures:producer-secondary",
     ":fixtures:consumer",

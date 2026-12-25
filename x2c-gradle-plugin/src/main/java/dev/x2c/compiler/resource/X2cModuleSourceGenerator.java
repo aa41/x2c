@@ -109,6 +109,10 @@ final class X2cModuleSourceGenerator {
             out.line("if (current == null) throw new IllegalStateException(\"X2cModule.init(context) must be called before resolving resources for \" + NAME);");
             out.line("return current.getIdentifier(type, name);");
             out.close();
+            out.blank();
+            out.open("static dev.x2c.runtime.X2cResourceProvider values(Context context)");
+            out.line("return X2C.hostResourceProvider(context);");
+            out.close();
         } else {
             out.blank();
             out.open("static X2cResourceProvider provider()");

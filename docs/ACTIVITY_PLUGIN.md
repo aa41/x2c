@@ -102,10 +102,10 @@ BaseActivity。Shadow 的插件基类代码和生命周期可以执行，是因�
 | `x2c-plugin-api` | 宿主 + plugin/base project compileOnly | 四类组件 annotation、Base marker、launchMode、metadata/registry contract |
 | `x2c-plugin-base` | 宿主 implementation + plugin compileOnly | 四类宿主持有的插件专用公共 delegate 根 |
 | `x2c-plugin-loader` | 宿主 | descriptor、RSA 签名、SHA-256、防降级、私有只读安装、ClassLoader |
-| `x2c-plugin-runtime` | 宿主 AAR | 四类组件中间层、真实代理容器、生命周期、Intent/URI 路由 |
+| `x2c-plugin-runtime` | 宿主 AAR | 四类组件中间层、真实代理容器、生命周期、Intent 路由，以及 `X2cRouter` 打开下发插件的实现 |
 | `activity-compiler` | 构建机 | ASM 组件父类/callsite 转换、direct-constructor registry 生成 |
 | `activity-gradle-plugin` | 构建机 | 把组件 transform 插入 `codegen.jar` 与 D8 之间；配置统一读取 `x2c {}` |
-| `x2c-runtime` | 宿主 | X2C module/resource registry、图片 SPI、plugin-first/host-fallback ClassLoader |
+| `x2c-runtime` | 宿主 | X2C module/resource registry、图片 SPI、`X2cRouter`、plugin-first/host-fallback ClassLoader |
 
 插件 payload 不得打入 `x2c-runtime`、`x2c-plugin-api/base/runtime/loader`。`PluginClassLoader` 对这些包和
 Android/Java 平台包强制 parent-first，避免 singleton 与类型身份分裂；其余业务类 plugin-first，插件中
@@ -230,8 +230,11 @@ fixture 的 `InternalBack` 是参考实现。
 - 插件 Activity 重写了不在 `callback`/`delegate` 中的 Activity 方法：构建失败，因为该重写永远不会被调用；
 - helper 中静态类型为 `android.app.Activity` 的调用无法在编译期区分插件与宿主 Activity：`redirect` 项照常
   改写，其他表外 API 改为运行期检查，接收者是插件 delegate 时上报 `UNSUPPORTED_ACTIVITY_API` 并改在宿主容器上执行，
-  宿主 Activity 和 `getContainerActivity()` 不受影响；
-- 确实需要在宿主容器上执行的表外 API，显式写 `getContainerActivity().xxx(...)`。
+  宿主 Activity 和 `X2C.frameworkActivity(activity)` 不受影响；
+- 确实需要在宿主容器上执行的表外 API，显式写 `X2C.frameworkActivity(this).xxx(...)`；
+- 把插件 Activity 传给 `ActivityOptions`、`KeyguardManager`、`NfcAdapter`、`CardEmulation` 时，转换器自动换成容器；
+- 页面在 `attachBaseContext` 中传入的 `createConfigurationContext(...)`（如应用内切换语言）和
+  `applyOverrideConfiguration` 对 `getResources()`/`getTheme()` 生效。
 
 Activity API 全集来自 compileSdk 36 快照，并与构建时 compileSdk 的 `android.jar` 合并，所以业务使用更高
 compileSdk 时新增的 Activity 方法也会受检。`:x2c-plugin-runtime:activityApiPolicyTest`（包含在 `check` 与

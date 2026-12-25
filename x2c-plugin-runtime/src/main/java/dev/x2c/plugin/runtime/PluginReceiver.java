@@ -35,28 +35,36 @@ public abstract class PluginReceiver extends BroadcastReceiver {
         onReceive(context, intent);
     }
 
-    public final void abortPluginBroadcast() { requireContainer().abortBroadcast(); }
-    public final void clearPluginAbortBroadcast() { requireContainer().clearAbortBroadcast(); }
-    public final boolean getPluginAbortBroadcast() { return requireContainer().getAbortBroadcast(); }
-    public final int getPluginResultCode() { return requireContainer().getResultCode(); }
-    public final String getPluginResultData() { return requireContainer().getResultData(); }
+    public final void abortPluginBroadcast() { broadcastState().abortBroadcast(); }
+    public final void clearPluginAbortBroadcast() { broadcastState().clearAbortBroadcast(); }
+    public final boolean getPluginAbortBroadcast() { return broadcastState().getAbortBroadcast(); }
+    public final int getPluginResultCode() { return broadcastState().getResultCode(); }
+    public final String getPluginResultData() { return broadcastState().getResultData(); }
     public final Bundle getPluginResultExtras(boolean makeMap) {
-        return requireContainer().getResultExtras(makeMap);
+        return broadcastState().getResultExtras(makeMap);
     }
-    public final PendingResult goPluginAsync() { return requireContainer().goAsync(); }
+    public final PendingResult goPluginAsync() { return broadcastState().goAsync(); }
     public final boolean isPluginInitialStickyBroadcast() {
-        return requireContainer().isInitialStickyBroadcast();
+        return broadcastState().isInitialStickyBroadcast();
     }
     public final boolean isPluginOrderedBroadcast() {
-        return requireContainer().isOrderedBroadcast();
+        return broadcastState().isOrderedBroadcast();
     }
     public final void setPluginResult(int code, String data, Bundle extras) {
-        requireContainer().setResult(code, data, extras);
+        broadcastState().setResult(code, data, extras);
     }
-    public final void setPluginResultCode(int code) { requireContainer().setResultCode(code); }
-    public final void setPluginResultData(String data) { requireContainer().setResultData(data); }
+    public final void setPluginResultCode(int code) { broadcastState().setResultCode(code); }
+    public final void setPluginResultData(String data) { broadcastState().setResultData(data); }
     public final void setPluginResultExtras(Bundle extras) {
-        requireContainer().setResultExtras(extras);
+        broadcastState().setResultExtras(extras);
+    }
+
+    /**
+     * The host Receiver that holds the state of a routed broadcast. An instance the plugin registered
+     * itself with registerReceiver() is called by the framework directly and holds its own state.
+     */
+    private BroadcastReceiver broadcastState() {
+        return container == null ? this : container;
     }
 
     private BroadcastReceiver requireContainer() {

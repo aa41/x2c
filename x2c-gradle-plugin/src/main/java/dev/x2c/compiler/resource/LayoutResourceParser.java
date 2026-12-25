@@ -25,11 +25,12 @@ final class LayoutResourceParser {
   }
 
   static void collectLayoutIdDeclarations(File file, Element element, Model model) {
-    String value = androidAttribute(element, "id");
-    if (!value.isEmpty()) {
-      IdReference id = parseIdReference(file, value);
-      if (id.kind == IdKind.DECLARE) {
-        model.declaredIds.add(id.name);
+    // Any reference may declare the ID, for example layout_below="@+id/header".
+    NamedNodeMap attributes = element.getAttributes();
+    for (int index = 0; index < attributes.getLength(); index++) {
+      String value = attributes.item(index).getNodeValue();
+      if (value.startsWith("@+id/")) {
+        model.declaredIds.add(parseIdReference(file, value).name);
       }
     }
     for (Element child : childElements(element)) {
@@ -164,8 +165,15 @@ final class LayoutResourceParser {
               customAttribute,
               normalizedAttributeValue(file, name, attribute.getNodeValue(), customAttribute)));
     }
-    requireAttribute(file, element, "layout_width");
-    requireAttribute(file, element, "layout_height");
+    if (parent != null && setOf("TableLayout", "TableRow", "GridLayout").contains(parent.tag)) {
+      // These parents define default sizes instead of requiring the attributes.
+      node.attributes.putIfAbsent(
+          "layout_width", parent.tag.equals("GridLayout") ? "wrap_content" : "match_parent");
+      node.attributes.putIfAbsent("layout_height", "wrap_content");
+    } else {
+      requireAttribute(file, element, "layout_width");
+      requireAttribute(file, element, "layout_height");
+    }
     validateLayoutAttributes(file, node, model);
     for (CustomAttributeValue customAttribute : node.customAttributes.values()) {
       validateCustomAttribute(file, customAttribute, model);

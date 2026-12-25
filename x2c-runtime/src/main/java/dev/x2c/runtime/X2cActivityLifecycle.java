@@ -145,6 +145,15 @@ public final class X2cActivityLifecycle {
     }
 
     /**
+     * Counterpart of {@link ActivitySource}, implemented by the runtime's plugin Activity root only;
+     * see {@link X2C#frameworkActivity}.
+     */
+    public interface ContainedActivity {
+        /** The host container; throws before the container attached this Activity. */
+        Activity getContainerActivity();
+    }
+
+    /**
      * Runtime integration hook, not a business notification API. The container calls this once,
      * after delegate attachment and before business onCreate. Native PreCreated occurs too early
      * to expose that delegate; on API 29+ this supplies its corresponding plugin notification.
